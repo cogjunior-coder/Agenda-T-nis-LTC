@@ -17,6 +17,7 @@ Site de marcação das quadras do LTC, publicado com **GitHub + Supabase + Verce
 | `config.js` | Endereço e chave do seu Supabase | **Sim, 1 vez (passo 4)** |
 | `supabase.sql` | Cria as tabelas e as regras no banco | Só rodar (passo 2) |
 | `logo.png` | Logo do LTC | Não |
+| `manifest.json` e pasta `icons` | Ícone e nome do atalho na tela de início do celular | Não |
 | `README.md` | Este passo a passo | Não |
 
 Separe uns **40 minutos** para fazer tudo com calma. Siga os passos na ordem.
@@ -131,6 +132,12 @@ No Supabase: **Authentication → URL Configuration** → em **Site URL**, cole 
 - [ ] Abrir o site em dois celulares: uma reserva feita num aparece no outro em segundos.
 
 ---
+
+## Atalho na tela de início do celular
+
+O site tem ícone próprio (logo do LTC no fundo branco) e abre como um aplicativo:
+- **iPhone (Safari):** abra o site → botão **Compartilhar** (quadrado com a seta) → **Adicionar à Tela de Início** → **Adicionar**.
+- **Android (Chrome):** abra o site → menu **⋮** → **Adicionar à tela inicial** (ou **Instalar app**).
 
 ## Como atualizar o site no futuro
 
