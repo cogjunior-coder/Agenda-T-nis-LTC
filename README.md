@@ -117,7 +117,7 @@ No Supabase: **Authentication → URL Configuration** → em **Site URL**, cole 
 1. Abra o site → **Entrar** → **Criar conta**. Use o **mesmo CPF e o mesmo e-mail** do passo 2.1 e escolha uma senha (mínimo 8 caracteres).
 2. Pronto: você entra como **Administrador**, e a aba **Administração** aparece.
 3. Em **Administração → Pré-cadastro**, inclua os sócios (nome, CPF, e-mail), os **dois professores** (perfil *Professor*) e marque quem está **inadimplente**.
-4. Em **Bloqueios**, cadastre as aulas fixas dos professores quando os horários forem confirmados.
+4. Em **Bloqueios**, cadastre os **horários fixos** dos sócios com vaga garantida e as **aulas fixas** dos professores.
 5. Avise os sócios: eles entram no site, clicam em **Criar conta** e usam o CPF e o e-mail que estão no pré-cadastro.
 
 ## Teste rápido depois de publicar ✅
@@ -148,6 +148,11 @@ Para mudar uma **regra numérica** (horário de liberação, prazo de check-in, 
 | **Sócio mudou de e-mail** | No Supabase, **Table Editor → socios**, corrija o e-mail na linha dele; depois apague o usuário em **Authentication → Users** e ele cria a conta de novo com o e-mail novo. |
 | **Sócio ficou adimplente** | **Administração → Pré-cadastro** → botão da situação financeira. |
 | **Sócio bloqueado por falta de check-in** apresentou comprovação | **Administração → Pré-cadastro → Desbloquear**, e escreva o motivo. |
+| **Sócio com vaga garantida (horário fixo)** | **Administração → Bloqueios** → tipo **Horário fixo de sócio**: escolha o sócio, a quadra, o horário da grade e os dias da semana (pode deixar sem data de término). Para horários em sequência, aumente o **Até** (ex.: 18:30 até 21:30 = 2 horários seguidos). Não precisa marcar nem fazer check-in. |
+| **Aulas dos professores** | **Administração → Bloqueios** → tipo **Aula fixa (professor)**, com os dias da semana. Também sem check-in. |
+| **Cancelar um horário fixo ou aula só num dia** | Na agenda, vá até o dia (campo *Outra data*), clique no horário e use **Cancelar só …** / **Liberar só …**. O horário fica livre para reservas naquele dia. |
+| **Encerrar um horário fixo** | **Administração → Bloqueios → Encerrar**, ou clique nele na agenda → **Encerrar horário fixo**. |
+| **Agenda do fim de semana para a portaria** | Na sexta, em **Agenda → Imprimir fim de semana / antecipado**: sai um PDF com sábado e domingo (uma página por dia). Para feriados, use **Outro período**. Reservas feitas depois da impressão não aparecem no papel; cada página sai com esse aviso. |
 | **Chuva** | **Administração → Bloqueios → Fechar Q1 e Q2 — hoje** (ou **amanhã**). O site mostra quais reservas serão canceladas antes de confirmar. |
 | **Ver todos os dados** | No Supabase, **Table Editor**: tabelas `socios`, `reservas`, `bloqueios`… |
 

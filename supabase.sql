@@ -128,8 +128,9 @@ create index if not exists reserva_jogadores_socio_idx on public.reserva_jogador
 
 create table if not exists public.bloqueios (
   id               uuid primary key default gen_random_uuid(),
-  tipo             text not null check (tipo in ('aula','manut','clima')),
+  tipo             text not null,   -- fixa = horário fixo de sócio · aula · manut · clima
   professor_id     uuid references public.socios(id) on delete set null,
+  socio_id         uuid references public.socios(id) on delete cascade,  -- titular do horário fixo
   quadras          text[] not null,
   data             date,            -- bloqueio de um dia
   dias_semana      int[],           -- ou recorrente: 0=dom ... 6=sáb
@@ -144,6 +145,14 @@ create table if not exists public.bloqueios (
   check (hora_fim > hora_inicio),
   check ((data is not null) <> (dias_semana is not null))
 );
+
+-- Horários fixos (sócios com vaga garantida) — também converte bancos da versão anterior
+alter table public.bloqueios add column if not exists socio_id uuid references public.socios(id) on delete cascade;
+alter table public.bloqueios drop constraint if exists bloqueios_tipo_check;
+alter table public.bloqueios add constraint bloqueios_tipo_check check (tipo in ('fixa','aula','manut','clima'));
+alter table public.bloqueios drop constraint if exists bloqueios_fixa_check;
+alter table public.bloqueios add constraint bloqueios_fixa_check
+  check (tipo <> 'fixa' or (socio_id is not null and dias_semana is not null and array_length(quadras, 1) = 1));
 
 create table if not exists public.desbloqueios (
   id          uuid primary key default gen_random_uuid(),
@@ -307,7 +316,7 @@ begin
               where p_quadra = any (b.quadras) and public.bloqueio_cobre(b, p_data)
                 and public.minutos(b.hora_inicio) < hm + c.duracao_min
                 and public.minutos(b.hora_fim) > hm) then
-    raise exception 'Esse horário está bloqueado (aula, manutenção ou clima).';
+    raise exception 'Esse horário está ocupado por horário fixo, aula, manutenção ou clima.';
   end if;
 
   -- jogadores
@@ -345,6 +354,10 @@ begin
       from public.reservas r join public.reserva_jogadores rj on rj.reserva_id = r.id
      where rj.socio_id = s.id and r.status = 'ativa' and r.data = p_data
        and r.data + r.hora_inicio + make_interval(mins => c.duracao_min) > agora;
+    -- o horário fixo do sócio também conta como jogo em aberto no dia
+    abertas := abertas + (select count(*) from public.bloqueios b
+                           where b.tipo = 'fixa' and b.socio_id = s.id and public.bloqueio_cobre(b, p_data)
+                             and p_data + b.hora_fim > agora);
     if abertas >= c.limite_dia then
       raise exception '% já tem reserva em aberto neste dia. Só é possível marcar outro horário depois que o jogo terminar.', s.nome;
     end if;
@@ -420,13 +433,13 @@ end $$;
 -- e a lista volta para a tela. Chamando de novo com true, o bloqueio é criado e elas são canceladas.
 create or replace function public.criar_bloqueio(p jsonb, p_confirmar boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare b public.bloqueios; c public.configuracoes; lista jsonb; n int; rotulo text;
+declare b public.bloqueios; o public.bloqueios; c public.configuracoes; tit public.socios; qd public.quadras; lista jsonb; n int; rotulo text;
 begin
   if not public.is_admin() then raise exception 'Apenas a administração cria bloqueios.'; end if;
   select * into c from public.configuracoes where id = 1;
-  insert into public.bloqueios (tipo, professor_id, quadras, data, dias_semana, vigencia_inicio, vigencia_fim,
+  insert into public.bloqueios (tipo, professor_id, socio_id, quadras, data, dias_semana, vigencia_inicio, vigencia_fim,
                                 hora_inicio, hora_fim, motivo, criado_por)
-  values (p ->> 'tipo', nullif(p ->> 'professor_id', '')::uuid,
+  values (p ->> 'tipo', nullif(p ->> 'professor_id', '')::uuid, nullif(p ->> 'socio_id', '')::uuid,
           array(select jsonb_array_elements_text(p -> 'quadras')),
           nullif(p ->> 'data', '')::date,
           case when p ? 'dias_semana' and jsonb_typeof(p -> 'dias_semana') = 'array'
@@ -435,6 +448,35 @@ begin
           (p ->> 'hora_inicio')::time, (p ->> 'hora_fim')::time, nullif(btrim(coalesce(p ->> 'motivo', '')), ''),
           (select id from public.socios where user_id = auth.uid()))
   returning * into b;
+
+  if b.tipo = 'fixa' then
+    select * into tit from public.socios where id = b.socio_id;
+    if tit.id is null or tit.perfil = 'professor' then raise exception 'Escolha o sócio titular do horário fixo.'; end if;
+    select * into qd from public.quadras where id = b.quadras[1];
+    -- começa num horário da grade e ocupa 1 ou mais horários seguidos (1h30, 3h, 4h30...)
+    if (public.minutos(b.hora_inicio) - public.minutos(qd.referencia)) % c.duracao_min <> 0
+       or (public.minutos(b.hora_fim) - public.minutos(b.hora_inicio)) % c.duracao_min <> 0
+       or b.hora_inicio < c.abertura or b.hora_fim > c.fechamento then
+      raise exception 'O horário fixo precisa seguir a grade da % (início e fim em horários da grade).', qd.nome;
+    end if;
+  end if;
+
+  -- não deixa sobrepor dois horários fixos/aulas recorrentes na mesma quadra
+  if b.tipo in ('fixa','aula') and b.dias_semana is not null then
+    select * into o from public.bloqueios x
+     where x.id <> b.id and x.tipo in ('fixa','aula') and x.dias_semana is not null
+       and x.quadras && b.quadras and x.dias_semana && b.dias_semana
+       and x.hora_inicio < b.hora_fim and x.hora_fim > b.hora_inicio
+       and (x.vigencia_fim is null or b.vigencia_inicio is null or x.vigencia_fim >= b.vigencia_inicio)
+       and (b.vigencia_fim is null or x.vigencia_inicio is null or b.vigencia_fim >= x.vigencia_inicio)
+     limit 1;
+    if o.id is not null then
+      raise exception 'Já existe % nesse dia e horário (%–%). Remova ou ajuste o existente antes.',
+        case o.tipo when 'fixa' then 'um horário fixo de ' || coalesce((select nome from public.socios where id = o.socio_id), 'sócio')
+                    else 'aula' end,
+        to_char(o.hora_inicio, 'HH24:MI'), to_char(o.hora_fim, 'HH24:MI');
+    end if;
+  end if;
 
   select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'data', r.data, 'quadra', r.quadra_id,
            'hora', to_char(r.hora_inicio, 'HH24:MI'), 'titular', s.nome) order by r.data, r.hora_inicio), '[]'::jsonb),
@@ -452,10 +494,10 @@ begin
     return jsonb_build_object('pendente', true, 'conflitos', lista);
   end if;
 
-  rotulo := case b.tipo when 'aula' then 'Aula' when 'manut' then 'Manutenção' else 'Chuva / clima' end;
+  rotulo := case b.tipo when 'fixa' then 'Horário fixo' when 'aula' then 'Aula' when 'manut' then 'Manutenção' else 'Chuva / clima' end;
   update public.reservas set status = 'cancelada', cancelado_em = now(),
          cancelado_por = b.criado_por,
-         motivo = 'Cancelada por bloqueio: ' || rotulo || coalesce(' (' || case when b.tipo <> 'aula' then b.motivo end || ')', '')
+         motivo = 'Cancelada por bloqueio: ' || rotulo || coalesce(' (' || case when b.tipo in ('manut','clima') then b.motivo end || ')', '')
    where id in (select (x ->> 'id')::uuid from jsonb_array_elements(lista) x);
   return jsonb_build_object('pendente', false, 'id', b.id, 'cancelados', n);
 end $$;
@@ -524,6 +566,18 @@ drop policy if exists "desbloqueios admin" on public.desbloqueios;
 create policy "desbloqueios admin" on public.desbloqueios for select using (public.is_admin());
 
 -- reservas só são criadas, canceladas e confirmadas pelas funções acima
+-- ---------- Permissões de acesso pelo site ----------
+-- Projetos novos do Supabase não liberam as tabelas automaticamente: liberamos aqui
+-- só o necessário. As regras (RLS) acima continuam decidindo quem vê e altera o quê.
+grant usage on schema public to anon, authenticated;
+grant select on public.configuracoes, public.quadras, public.reservas, public.bloqueios to anon, authenticated;
+grant select on public.reserva_jogadores to anon, authenticated;  -- visitante recebe 0 linhas (RLS): não vê nomes
+grant update on public.configuracoes, public.quadras to authenticated;
+grant select, insert, update, delete on public.socios to authenticated;
+grant delete on public.bloqueios to authenticated;
+grant select on public.desbloqueios to authenticated;
+grant execute on all functions in schema public to anon, authenticated;
+
 revoke insert, update, delete on public.reservas, public.reserva_jogadores from anon, authenticated;
 revoke insert, update on public.bloqueios from anon, authenticated;
 revoke all on public.desbloqueios from anon;
