@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Reserva das quadras de tênis do Lindóia Tênis Clube">
+<title>Reserva de Quadras LTC</title>
+<link rel="icon" type="image/png" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: institucional e esportivo, direto como o quadro da secretaria.
+   IDEA: a folha "Agendamento Horários Tênis" digitalizada — três colunas defasadas em 30 min.
+   PICTURE: a própria grade das quadras, com a linha do "agora" e o tempo na borda.
+   COLOUR/TYPE: brasão LTC — marinho #1C3566, azul #2E549A, vermelho #CF2C29, branco; Barlow + Barlow Condensed.
+   LAYOUT: cabeçalho marinho, grade ao centro, previsão do tempo na borda direita (no celular, acima da grade). */
+:root{color-scheme:light dark;--brand:#1C3566;--pri:#2E549A;--red:#CF2C29;
+--bg:light-dark(#F2F4F8,#0D1220);--card:light-dark(#FFFFFF,#151C2C);--card2:light-dark(#F7F9FC,#1A2235);
+--ink:light-dark(#1F2633,#E5E9F2);--mut:light-dark(#596273,#9AA4B8);--line:light-dark(#DCE1EA,#273149);
+--acc:light-dark(#2E549A,#8AA9E6);--accInk:light-dark(#23437E,#A9C1F0);--focus:light-dark(#2E549A,#9DB8F2);
+--ok:light-dark(#1E7A4F,#4FB07E);--okBg:light-dark(#E2F2E9,#16321F);--bad:light-dark(#C0392B,#F07167);--badBg:light-dark(#FBE4E1,#3A1D1A);
+--sch:light-dark(#DCE7F7,#1C2C47);--warnBg:light-dark(#FDEADB,#3A2616);--rain:light-dark(#2F7BD6,#6FA8F0);--r:10px}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+h1,h2,h3{font-family:'Barlow Condensed',Barlow,sans-serif;line-height:1.08;margin:0;font-weight:700}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{position:sticky;top:0;z-index:30;background:var(--brand);color:#fff;display:flex;align-items:center;gap:12px;padding:8px max(2vw,14px);border-bottom:4px solid;border-image:linear-gradient(90deg,#fff 0 34%,var(--red) 34% 67%,var(--pri) 67%) 1;flex-wrap:wrap}
+.top img{height:48px;width:auto;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))}
+.brand{display:flex;flex-direction:column;line-height:1.1;margin-right:auto}
+.brand small{font-size:13px;opacity:.85;font-weight:600}.brand strong{font:italic 700 23px 'Barlow Condensed',sans-serif}
+.nav{display:flex;gap:4px;background:rgba(255,255,255,.12);border-radius:999px;padding:3px}
+.nav a{color:#fff;text-decoration:none;font-weight:600;padding:8px 14px;border-radius:999px;min-height:40px;display:flex;align-items:center;white-space:nowrap}
+.nav a[aria-current=page]{background:#fff;color:var(--brand)}
+.who{display:flex;align-items:center;gap:8px}
+.who button{border:0;background:rgba(255,255,255,.14);color:#fff;border-radius:10px;padding:7px 12px;min-height:42px;cursor:pointer;font-weight:600;text-align:left;line-height:1.15}
+.who small{display:block;font-size:12px;opacity:.85;font-weight:500}
+.who .cib{background:var(--red)}.who .cib i{font-style:normal;background:#fff;color:var(--red);border-radius:999px;padding:0 7px;margin-left:6px;font-size:13px;font-weight:700}
+.demo{background:var(--card);border-bottom:1px solid var(--line);border-left:6px solid var(--red);padding:8px max(2vw,14px);display:flex;gap:10px 16px;align-items:center;flex-wrap:wrap;font-size:14px}
+.demo b{font-weight:700}.demo select{width:auto;min-height:36px;padding:4px 8px;font-size:14px}
+@media(max-width:760px){.who .cib small,.who #sw small{display:none}.who button{min-height:40px;padding:6px 10px}.nav{order:3;width:100%;justify-content:space-between}.nav a{flex:1;justify-content:center;padding:8px 4px;font-size:14.5px}.brand strong{font-size:20px}}
+</style>
+<header class="top">
+  <img src="logo.png" alt="Lindóia Tênis Clube">
+  <div class="brand"><small>Lindóia Tênis Clube</small><strong>Reserva de Quadras</strong></div>
+  <nav class="nav" id="nav"><a href="#agenda">Agenda</a><a href="#minhas">Minhas reservas</a><a href="#admin" id="navAdm">Administração</a></nav>
+  <div class="who" id="who"></div>
+</header>
+<style>
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;padding:18px max(2vw,14px) 60px;max-width:1440px;margin:0 auto;align-items:start}
+.wrap>aside{position:sticky;top:84px}
+@media(max-width:1080px){.wrap{grid-template-columns:minmax(0,1fr)}.wrap>aside{position:static;order:-1}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px}
+.head{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:12px}.head>div{margin-right:auto}
+h2{font-size:clamp(28px,3.4vw,38px)}h3{font-size:20px}
+.sub{color:var(--mut);font-size:15px;margin:4px 0 0}
+.seg{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px}
+.seg button{border:0;background:none;padding:7px 14px;border-radius:999px;cursor:pointer;font-weight:600;min-height:40px;white-space:nowrap;line-height:1.1}
+.seg button small{display:block;font-size:12px;font-weight:500;opacity:.8}
+.seg button[aria-pressed=true]{background:var(--pri);color:#fff}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--line);background:var(--card);border-radius:9px;padding:8px 14px;min-height:44px;cursor:pointer;font-weight:600;white-space:nowrap}
+.btn:hover{border-color:var(--acc)}.btn.pri{background:var(--pri);border-color:var(--pri);color:#fff}.btn.pri:hover{background:var(--brand)}
+.btn.dan{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}.btn.sm{min-height:36px;padding:5px 10px;font-size:14px}
+input,select,textarea{background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 11px;min-height:44px;font-size:16px;width:100%}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:14px;font-weight:600;color:var(--mut)}
+.msg{border-radius:9px;padding:10px 12px;font-size:15px;margin-bottom:12px}.msg.bad{background:var(--badBg);color:var(--bad)}.msg.info{background:var(--sch)}.msg.warn{background:var(--warnBg)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;color:var(--mut);margin:10px 0 0}
+.sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:5px;border:1px solid var(--line)}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:-3px}
+</style>
+<div class="wrap">
+<main id="view" aria-live="polite"></main>
+
+<style>
+.wx h3{display:flex;align-items:center;gap:8px}.wx .src{font-size:12.5px;color:var(--mut);margin:2px 0 10px}
+.wxd{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin-bottom:12px}@media(max-width:1080px) and (min-width:601px){.wxd{gap:6px}}
+.wxd button{border:1px solid var(--line);background:var(--card2);border-radius:8px;padding:6px 1px;cursor:pointer;text-align:center;line-height:1.15;min-height:44px}
+.wxd button[aria-pressed=true]{border-color:var(--pri);box-shadow:inset 0 0 0 1px var(--pri);background:var(--sch)}
+.wxd b{display:block;font-size:12.5px}.wxd small{display:block;font-size:11px;color:var(--mut)}.wxd .t{display:block;font:700 16px 'Barlow Condensed';font-variant-numeric:tabular-nums}.wxd .lo{display:block;font:600 13px 'Barlow Condensed';color:var(--mut)}.wxd .r{display:block;font-size:11.5px;color:var(--rain);font-weight:700;white-space:nowrap;margin-top:2px}.wxd .r.d{color:var(--mut);font-weight:600}
+.wxs{font-size:13.5px;margin:-4px 0 8px;font-weight:600}
+.wxt{width:100%;border-collapse:separate;border-spacing:0 3px;font-size:14px;font-variant-numeric:tabular-nums}
+.wxt th{font-size:12px;color:var(--mut);font-weight:700;text-align:center;padding:0 2px}
+.wxt td{text-align:center;padding:5px 2px;white-space:nowrap}.wxt td:first-child{font-weight:700;text-align:left;padding-left:6px}
+.wxt td.p{background:linear-gradient(90deg,color-mix(in srgb,var(--rain) 32%,transparent) var(--w),transparent var(--w));border-radius:5px;font-weight:700}
+.wxt td.mm{border-radius:5px;font-weight:700}
+.wxt td.wd{border-radius:5px}
+.arr{display:inline-block;font-weight:700;color:var(--mut);font-size:13px}
+.wx .lnk{display:inline-flex;gap:6px;align-items:center;margin-top:10px;color:var(--accInk);font-weight:600;font-size:14px}
+.wx .more{display:none;margin-top:8px}@media(max-width:1080px){.wx .more{display:inline-flex}.wx.cmp .wxt,.wx.cmp #wxa{display:none}}
+.wx .al{background:var(--warnBg);border-radius:8px;padding:8px 10px;font-size:13.5px;margin-top:10px}
+</style>
+<aside class="card wx cmp" id="wx" aria-label="Previsão do tempo">
+  <h3><svg class="i" viewBox="0 0 24 24" style="width:22px;height:22px"><path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.1 11 3.5 3.5 0 0 0 7 18z"/><path d="M9 21l1-2M13 21l1-2"/></svg>Tempo em Porto Alegre</h3>
+  <p class="src">Próximos 7 dias, em blocos de 3 h, no formato do Windguru · fonte: Open-Meteo</p>
+  <div class="wxd" id="wxd" role="group" aria-label="Próximos 7 dias"></div>
+  <p class="wxs" id="wxs"></p>
+  <table class="wxt"><thead><tr><th style="text-align:left">Hora</th><th>°C</th><th>Vento km/h</th><th>Nuvens</th><th>Chuva</th><th>mm</th></tr></thead><tbody id="wxb"></tbody></table>
+  <div id="wxa"></div>
+  <button class="btn sm more" id="wxm" aria-expanded="false">Ver hora a hora</button><br>
+  <a class="lnk" href="https://www.windguru.cz/" target="_blank" rel="noopener">Abrir previsão completa no Windguru ↗</a>
+</aside>
+</div>
+
+<style>
+.ag{position:relative;display:grid;grid-template-columns:58px repeat(3,minmax(0,1fr));grid-template-rows:56px repeat(34,var(--rh));--rh:24px;column-gap:6px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:8px 8px 10px}
+.ch{grid-row:1;display:flex;flex-direction:column;align-items:center;justify-content:center;border-bottom:3px solid var(--brand);line-height:1.15;text-align:center}
+.ch b{font:700 19px 'Barlow Condensed'}.ch span{font-size:12.5px;color:var(--mut);display:inline-flex;gap:4px;align-items:center}
+.tl{grid-column:1;font:600 13px 'Barlow Condensed';color:var(--mut);text-align:right;padding-right:6px;transform:translateY(-8px);font-variant-numeric:tabular-nums}
+.tl.h{color:var(--ink);font-size:14.5px}
+.cb{grid-row:2/-1;background:repeating-linear-gradient(180deg,transparent 0 calc(var(--rh) - 1px),var(--line) calc(var(--rh) - 1px) var(--rh));border-left:1px solid var(--line);border-right:1px solid var(--line)}
+.s{margin:2px 0;border-radius:8px;padding:5px 8px;font-size:13.5px;line-height:1.25;display:flex;flex-direction:column;gap:1px;overflow:hidden;border:1px solid var(--line);background:var(--card);text-align:left;position:relative;z-index:1}
+.s .hr{font:700 15px 'Barlow Condensed';font-variant-numeric:tabular-nums;white-space:nowrap}
+.s .hr small{font-weight:600;color:var(--mut);font-size:13px}
+.s .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.s .st{font-size:12.5px;color:var(--mut)}
+button.s{cursor:pointer;font:inherit;font-size:13.5px}
+.s.free{border:1.5px dashed color-mix(in srgb,var(--pri) 45%,var(--line))}.s.free .st{color:var(--accInk);font-weight:700}
+button.s.free:hover{background:var(--sch);border-style:solid;border-color:var(--pri)}
+.s.booked{background:var(--sch);border-color:transparent}
+.s.mine{background:var(--pri);color:#fff;border-color:var(--brand);box-shadow:inset 4px 0 0 var(--red)}.s.mine .st,.s.mine .hr small{color:rgba(255,255,255,.85)}
+.s.aula{background:var(--badBg);border-color:transparent;box-shadow:inset 4px 0 0 var(--red)}
+.s.manut{background:repeating-linear-gradient(45deg,var(--card2) 0 6px,color-mix(in srgb,var(--mut) 16%,var(--card2)) 6px 12px)}
+.s.clima{background:repeating-linear-gradient(45deg,var(--sch) 0 6px,color-mix(in srgb,var(--rain) 22%,var(--card)) 6px 12px)}
+.s.past{opacity:.45}.s.closed{background:var(--card2);color:var(--mut);border-style:dotted}
+.s.pre{background:var(--card2);color:var(--mut);border-style:dotted;justify-content:center}
+.s.tiny{padding:1px 6px;margin:1px 0}.s.tiny .hr,.s.tiny .st{display:none}.s.tiny .nm{font-size:11.5px;-webkit-line-clamp:1;font-weight:500}
+.s.pre.aula{color:var(--ink);background:var(--badBg);border-style:solid;border-color:transparent}
+.rn{position:absolute;right:6px;top:5px;font-size:12px;font-weight:700;color:var(--rain);display:inline-flex;gap:2px;align-items:center}
+.s.mine .rn{color:#fff}
+.now{position:absolute;left:62px;right:8px;height:0;border-top:2px solid var(--red);z-index:3;pointer-events:none}
+.now::before{content:attr(data-t);position:absolute;left:-60px;top:-10px;background:var(--red);color:#fff;font:700 12px 'Barlow Condensed';padding:1px 5px;border-radius:4px}
+@media(max-width:600px){.ag{grid-template-columns:44px repeat(3,minmax(0,1fr));--rh:26px;column-gap:3px;padding:6px 4px}.s{padding:4px 5px;font-size:12.5px}.s .hr{font-size:14px}.s .hr small{display:none}.s .st{font-size:11.5px}.now{left:46px}.now::before{left:-46px}.rn{display:none}.ch span{font-size:11.5px}.s .nm{font-size:12.5px}.s .nm+.st{display:none}}
+/* listas e tabelas */
+.list{display:flex;flex-direction:column;gap:8px}
+.it{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
+.it .when{font:700 22px 'Barlow Condensed';min-width:120px;line-height:1.05;font-variant-numeric:tabular-nums}.it .when small{display:block;font:600 13px Barlow;color:var(--mut)}
+.it .grow{flex:1;min-width:180px}
+.it.cin{border-color:var(--red);box-shadow:inset 4px 0 0 var(--red)}
+.tag{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 10px;font-size:13px;font-weight:700;white-space:nowrap}
+.tag.ok{background:var(--okBg);color:var(--ok)}.tag.bad{background:var(--badBg);color:var(--bad)}.tag.mut{background:var(--card2);color:var(--mut);border:1px solid var(--line)}.tag.info{background:var(--sch);color:var(--accInk)}
+.tabs{display:flex;gap:4px;border-bottom:2px solid var(--line);margin-bottom:14px;overflow-x:auto}
+.tabs button{border:0;background:none;padding:10px 14px;font-weight:600;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-2px;white-space:nowrap;color:var(--mut);min-height:44px}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--red)}
+.tw{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);background:var(--card)}
+table.t{border-collapse:collapse;width:100%;font-size:14.5px}
+.t th,.t td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+.t th{background:var(--card2);font-size:13px;color:var(--mut);white-space:nowrap}
+.t td.nw{white-space:nowrap}
+.fg{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips label{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;min-height:40px;cursor:pointer;font-weight:600;font-size:14px;color:var(--ink)}
+.chips input{width:auto;min-height:0;margin:0}
+.chips label:has(input:checked){background:var(--sch);border-color:var(--pri)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:14px;align-items:start}
+.empty{color:var(--mut);text-align:center;padding:18px}
+@media(max-width:600px){.t{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 10px 3px 8.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;color:var(--mut);font-size:12.5px;font-weight:600}.stack td:empty{display:none}}
+/* diálogo e aviso */
+.ov{position:fixed;inset:0;background:rgba(10,18,35,.55);z-index:60;display:flex;align-items:flex-start;justify-content:center;padding:6vh 12px;overflow-y:auto}
+.dlg{background:var(--card);border-radius:14px;width:min(520px,100%);box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.dlg header{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}.dlg header h3{margin-right:auto}
+.dlg .bd{padding:16px;display:flex;flex-direction:column;gap:12px}
+.dlg footer{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--line);background:var(--card2);border-radius:0 0 14px 14px}
+.err{background:var(--badBg);color:var(--bad);border-radius:9px;padding:10px 12px;font-size:14.5px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;font-size:15px}.kv dt{color:var(--mut);font-weight:600}.kv dd{margin:0}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--card);padding:11px 16px;border-radius:10px;font-weight:600;z-index:80;max-width:min(560px,92vw);box-shadow:0 8px 24px rgba(0,0,0,.25);display:none}
+</style>
+<div id="dlg"></div><div id="toast" role="status"></div>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
