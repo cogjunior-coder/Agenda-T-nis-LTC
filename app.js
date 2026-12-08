@@ -113,11 +113,10 @@ const pendCI=id=>S.bookings.filter(b=>b.players[0]===id&&ciState(b)==='open');
 function applyPenalties(){}
 const blkMsg=u=>{const b=S.bookings.find(x=>x.id===u.bloqRef);return `Você está bloqueado para novas reservas até ${fmtT(u.bloqAte)}, porque não fez o check-in${b?` da reserva de ${fmtD(b.date)}, ${C(b.court).nome}, ${b.slot}`:''} e não cancelou com antecedência. Para desbloqueio antecipado, apresente a comprovação à administração.`};
 const ended=b=>b.date<TODAY||(b.date===TODAY&&nowMin()>=(b.fim?mins(b.fim):mins(b.slot)+DUR));
-const fixasOn=(id,date)=>S.blocks.filter(b=>b.tipo==='fixa'&&b.socio===id&&covers(b,date)).map(b=>({court:b.courts[0],slot:b.ini,fim:b.fim,date,fixa:true,players:[id]}));
-const openOn=(id,date)=>S.bookings.filter(b=>b.status==='ativa'&&b.date===date&&b.players.includes(id)).concat(fixasOn(id,date)).filter(b=>!ended(b));
+const openOn=(id,date)=>S.bookings.filter(b=>b.status==='ativa'&&b.date===date&&b.players.includes(id)&&!ended(b));
 const countDay=(id,date)=>openOn(id,date).length;
 const closedFor=(date,slot)=>date<TODAY||(date===TODAY&&nowMin()>=mins(slot)+DUR);
-const blkLabel=b=>b.tipo==='fixa'?(S.me&&M(b.socio)?'Fixo · '+short(b.socio):'Horário fixo'):b.tipo==='aula'?(M(b.prof)?'Aula · '+short(b.prof):'Aula'):b.tipo==='manut'?'Manutenção':'Chuva / clima';
+const blkLabel=b=>b.tipo==='fixa'?(b.motivo||'Horário fixo'):b.tipo==='aula'?(M(b.prof)?'Aula · '+short(b.prof):'Aula'):b.tipo==='manut'?'Manutenção':'Chuva / clima';
 const toast=t=>{const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',4200)};
 
 /* ---------- previsão (exemplo, no formato Windguru) ---------- */
@@ -167,7 +166,7 @@ $('#who').addEventListener('click',e=>{if(e.target.closest('#sw'))loginDlg();if(
 /* ---------- agenda ---------- */
 function cellOf(date,c,slot){
   const a=mins(slot),bl=blockAt(date,c.id,a,a+DUR),bk=bookingAt(date,c.id,slot),past=started(date,slot);
-  if(bl)return{k:bl.tipo==='fixa'&&S.me&&bl.socio===S.me?'fixa mine':bl.tipo,bl,past};
+  if(bl)return{k:bl.tipo,bl,past};
   if(bk)return{k:bk.players.includes(S.me)?'mine':'booked',bk,past};
   if(closedFor(date,slot))return{k:'past'};
   if(!windowOpen(date))return{k:'closed'};
@@ -205,7 +204,7 @@ function drawAgenda(){
       const x=cellOf(day,c,s),a=mins(s),r1=(a-OPEN)/30+2,end=hm(a+DUR);
       const w=c.tipo==='Descoberta'&&off>=0?wxAt(off,a):null,rn=w&&w.p>=50&&!x.past?`<span class="rn" title="Chance de chuva">${ICON.drop}${w.p}%</span>`:'';
       let cls=x.k,nm='',st='';
-      if(x.bl){nm=blkLabel(x.bl);st=x.bl.tipo==='aula'?'Aula':x.bl.tipo==='fixa'?(x.bl.socio===S.me?'Seu horário fixo':S.me?(x.bl.motivo||'Toda semana'):'Toda semana'):x.bl.motivo}
+      if(x.bl){nm=blkLabel(x.bl);st=x.bl.tipo==='aula'?'Aula':x.bl.tipo==='fixa'?(x.bl.ini===s&&x.bl.fim===end?'Horário fixo':`Horário fixo · ${x.bl.ini}–${x.bl.fim}`):x.bl.motivo}
       else if(x.bk&&!S.me){nm='';st='Reservada'}
       else if(x.bk){nm=x.bk.players.map(x.bk.tipo==='Duplas'?first:short).join(x.bk.tipo==='Duplas'?', ':' × ');st=x.k==='mine'?(x.bk.checkin?'Sua reserva · check-in feito':'Sua reserva'):x.bk.tipo}
       else if(x.k==='free'){nm='';st=started(day,s)?'Livre agora · reservar':'Livre · reservar'}
@@ -280,7 +279,7 @@ function cancelDlg(bk){
 }
 function blockInfo(bl){
   const rec=!bl.date,fx=bl.tipo==='fixa',excF=(bl.exc||[]).filter(d=>d>=TODAY).sort();
-  const body=fx?`<dl class="kv"><dt>Titular</dt><dd>${S.me?esc(M(bl.socio)?.nome||'–'):'Sócio com horário fixo'}</dd><dt>Quadra</dt><dd>${bl.courts.map(x=>esc(C(x).nome)).join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd>${S.me&&bl.motivo?`<dt>Observação</dt><dd>${esc(bl.motivo)}</dd>`:''}${isAdm()&&excF.length?`<dt>Cancelado em</dt><dd>${excF.map(fmtD).join(', ')}</dd>`:''}</dl><p class="sub" style="margin:0">Horário fixo semanal: não precisa ser marcado no dia anterior nem ter check-in. Só a administração cancela uma data ou encerra o horário fixo.</p>`
+  const body=fx?`<dl class="kv"><dt>Descrição</dt><dd><b>${esc(bl.motivo||'–')}</b></dd><dt>Quadras</dt><dd>${bl.courts.map(x=>esc(C(x).nome)).join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd>${isAdm()&&excF.length?`<dt>Cancelado em</dt><dd>${excF.map(fmtD).join(', ')}</dd>`:''}</dl><p class="sub" style="margin:0">Horário fixo semanal: não precisa ser marcado no dia anterior nem ter check-in. Só a administração cancela uma data ou encerra o horário fixo.</p>`
     :`<dl class="kv"><dt>Quadras</dt><dd>${bl.courts.join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd><dt>Motivo</dt><dd>${esc(bl.motivo||'–')}</dd></dl>`;
   dlg(esc(fx?'Horário fixo':blkLabel(bl)),body,
    isAdm()?(rec?`<button class="btn" id="one">${fx?'Cancelar só':'Liberar só'} ${fmtD(day)}</button>`:'')+`<button class="btn dan" id="del">${fx?'Encerrar horário fixo':'Remover '+(rec?'série':'bloqueio')}</button>`:'',()=>{
@@ -349,9 +348,6 @@ function drawMine(){
     $('#view').innerHTML=h;return}
   h+=`<p class="sub" style="margin:-4px 0 12px">O titular confirma o uso do horário com o <b>check-in</b>: de ${S.rules.ciAntes>=60?S.rules.ciAntes/60+'h':S.rules.ciAntes+' min'} antes do início até ${S.rules.ciPrazo>=60&&S.rules.ciPrazo%60===0?S.rules.ciPrazo/60+'h':S.rules.ciPrazo+' min'} depois do término. Sem check-in e sem cancelamento antecipado, o titular fica ${S.rules.pena} dias sem poder reservar. Cancele até ${S.rules.cancAntes>=60?S.rules.cancAntes/60+'h':S.rules.cancAntes+' min'} antes do jogo; depois disso o cancelamento é tardio.</p>`;
   if(isBlk(u))h+=`<div class="msg bad">${esc(blkMsg(u))}</div>`;
-  const fixos=S.blocks.filter(b=>b.tipo==='fixa'&&b.socio===u.id&&(!b.ate||b.ate>=TODAY));
-  if(fixos.length)h+=`<h3 style="margin:4px 0 8px">Seus horários fixos</h3><div class="list" style="margin-bottom:18px">`+fixos.map(b=>{const c=C(b.courts[0]),exF=(b.exc||[]).filter(d=>d>=TODAY).sort();
-    return `<div class="it"><div class="when">${b.ini}<small>${esc(whenTxt(b))}</small></div><div class="grow"><b>${esc(c.nome)}</b> · ${c.tipo} · até ${b.fim}<br><span class="sub">Vaga garantida toda semana — não precisa marcar nem fazer check-in.${exF.length?` <b>Cancelado em ${exF.map(fmtD).join(', ')}.</b>`:''}</span></div><span class="tag ok">Horário fixo</span></div>`}).join('')+`</div><h3 style="margin:0 0 8px">Reservas</h3>`;
   const list=S.bookings.filter(b=>b.players.includes(u.id)).sort((a,b)=>(b.date+b.slot).localeCompare(a.date+a.slot));
   const ciTag=(b,tit)=>{const st=ciState(b);
     if(st==='ok')return `<span class="tag ok">Check-in às ${esc(b.checkin)}</span>`;
@@ -404,51 +400,55 @@ function admPre(){
 let pre=null;
 function prefillBlock(cid,slot){pre={cid,slot};admBlq()}
 function admBlq(){
-  const ap=$('#ap'),profs=S.members.filter(m=>m.papel==='professor'),socs=S.members.filter(m=>m.papel!=='professor');
+  const ap=$('#ap'),profs=S.members.filter(m=>m.papel==='professor');
   const tOpt=(sel)=>TIMES.map(t=>`<option ${t===sel?'selected':''}>${t}</option>`).join('');
   const p=pre||{};pre=null;
   ap.innerHTML=`<div class="grid2"><div class="card"><h3>Horário fixo, aula ou bloqueio</h3><div class="fg" style="margin-top:10px">
-  <label class="f">Tipo<select id="bt"><option value="fixa">Horário fixo de sócio (vaga garantida)</option><option value="aula">Aula fixa (professor)</option><option value="manut">Manutenção</option><option value="clima">Condição climática</option></select></label>
+  <label class="f">Tipo<select id="bt"><option value="fixa">Horário fixo de sócios</option><option value="aula">Aula fixa (professor)</option><option value="manut">Manutenção</option><option value="clima">Condição climática</option></select></label>
   <label class="f" id="bpw">Professor<select id="bp">${profs.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('')}</select></label>
-  <label class="f" id="bsw">Sócio titular<select id="bs"><option value="">Escolha…</option>${socs.map(m=>`<option value="${m.id}">${esc(m.nome)}${m.adimp?'':' (inadimplente)'}</option>`).join('')}</select></label>
   <label class="f">Das<select id="bi">${tOpt(p.slot||'06:00')}</select></label><label class="f">Até<select id="bf">${tOpt(p.slot?hm(mins(p.slot)+DUR):'23:00')}</select></label></div>
   <p class="f" style="margin:12px 0 6px;font-size:14px;font-weight:600;color:var(--mut)">Quadras</p><div class="chips" id="bc">${S.courts.map(c=>`<label><input type="checkbox" value="${c.id}" ${p.cid===c.id?'checked':''}>${esc(c.nome)} <small>(${c.tipo.toLowerCase()})</small></label>`).join('')}</div>
   <p class="f" style="margin:12px 0 6px;font-size:14px;font-weight:600;color:var(--mut)">Quando</p><div class="seg" role="group" id="bw"><button data-w="d" aria-pressed="true">Data única</button><button data-w="r" aria-pressed="false">Toda semana</button></div>
   <div id="bwd" class="fg" style="margin-top:10px"><label class="f">Data<input type="date" id="bd" value="${day}"></label></div>
   <div id="bwr" hidden style="margin-top:10px"><div class="chips" id="bdw">${[1,2,3,4,5,6,0].map(d=>`<label><input type="checkbox" value="${d}">${DOW[d]}</label>`).join('')}</div><div class="fg" style="margin-top:10px"><label class="f">A partir de<input type="date" id="bde" value="${TODAY}"></label><label class="f">Até (opcional)<input type="date" id="bae"></label></div></div>
-  <label class="f" style="margin-top:10px">Motivo / observação<input id="bm" placeholder="Ex.: troca da rede, quadra encharcada"></label>
+  <label class="f" style="margin-top:10px"><span id="bml">Motivo / observação</span><input id="bm" placeholder="Ex.: troca da rede, quadra encharcada"></label>
   <div class="err" id="be" hidden style="margin-top:10px"></div><button class="btn pri" id="bsv" style="margin-top:12px">Salvar</button>
   <p class="sub" id="bhelp"></p></div>
   <div class="card"><h3>Chuva agora</h3><p class="sub">Fecha as quadras descobertas (1 e 2) a partir do próximo horário até o fim do dia. A Quadra 3, coberta, continua liberada.</p>
   <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn pri" data-rain="${TODAY}">Fechar Q1 e Q2 — hoje</button><button class="btn" data-rain="${TOM}">Fechar Q1 e Q2 — amanhã (dia todo)</button></div></div></div>
   <h3 style="margin:18px 0 10px">Bloqueios cadastrados</h3>
-  <div class="tw"><table class="t stack"><thead><tr><th>Tipo</th><th>Quadras</th><th>Quando</th><th>Horário</th><th>Sócio / professor / motivo</th><th></th></tr></thead><tbody>${S.blocks.slice().sort((a,b)=>({fixa:0,aula:1,manut:2,clima:3}[a.tipo]-{fixa:0,aula:1,manut:2,clima:3}[b.tipo])||((a.dows||[])[0]??9)-((b.dows||[])[0]??9)||mins(a.ini)-mins(b.ini)).map(b=>{const so=M(b.socio),exF=(b.exc||[]).filter(d=>d>=TODAY).sort();return `<tr><td><span class="tag ${b.tipo==='fixa'?'ok':b.tipo==='aula'?'bad':b.tipo==='clima'?'info':'mut'}">${b.tipo==='fixa'?'Horário fixo':b.tipo==='aula'?'Aula':b.tipo==='manut'?'Manutenção':'Clima'}</span></td><td>${b.courts.join(', ')}</td><td>${esc(whenTxt(b))}${exF.length?`<br><small>cancelado em ${exF.map(fmtD).join(', ')}</small>`:''}</td><td class="nw">${b.ini}–${b.fim}</td><td>${b.tipo==='fixa'?`<b>${esc(so?.nome||'?')}</b>${so&&!so.adimp?' <span class="tag bad">inadimplente</span>':''}${b.motivo?'<br><small>'+esc(b.motivo)+'</small>':''}`:esc(b.tipo==='aula'?M(b.prof)?.nome:b.motivo)}</td><td><button class="btn sm dan" data-db="${b.id}">${b.tipo==='fixa'?'Encerrar':'Remover'}</button></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Nenhum bloqueio.</td></tr>'}</tbody></table></div>`;
+  <div class="tw"><table class="t stack"><thead><tr><th>Tipo</th><th>Quadras</th><th>Quando</th><th>Horário</th><th>Descrição / professor / motivo</th><th></th></tr></thead><tbody>${S.blocks.slice().sort((a,b)=>({fixa:0,aula:1,manut:2,clima:3}[a.tipo]-{fixa:0,aula:1,manut:2,clima:3}[b.tipo])||((a.dows||[])[0]??9)-((b.dows||[])[0]??9)||mins(a.ini)-mins(b.ini)).map(b=>{const exF=(b.exc||[]).filter(d=>d>=TODAY).sort();return `<tr><td><span class="tag ${b.tipo==='fixa'?'ok':b.tipo==='aula'?'bad':b.tipo==='clima'?'info':'mut'}">${b.tipo==='fixa'?'Horário fixo':b.tipo==='aula'?'Aula':b.tipo==='manut'?'Manutenção':'Clima'}</span></td><td>${b.courts.join(', ')}</td><td>${esc(whenTxt(b))}${exF.length?`<br><small>cancelado em ${exF.map(fmtD).join(', ')}</small>`:''}</td><td class="nw">${b.ini}–${b.fim}</td><td>${b.tipo==='fixa'?`<b>${esc(b.motivo||'–')}</b>`:esc(b.tipo==='aula'?M(b.prof)?.nome:b.motivo)}</td><td><button class="btn sm dan" data-db="${b.id}">${b.tipo==='fixa'?'Encerrar':'Remover'}</button></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Nenhum bloqueio.</td></tr>'}</tbody></table></div>`;
   let w='d';
   const setW=v=>{w=v;$('#bw').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.w===v));$('#bwd').hidden=w!=='d';$('#bwr').hidden=w!=='r'};
-  const HELP={fixa:'Horário fixo: o sócio tem a vaga garantida toda semana, sem marcar no dia anterior e sem check-in. Escolha uma quadra e o horário da grade; para horários em sequência, aumente o "Até" (ex.: 18:30 até 21:30 = 2 horários). Para cancelar uma data, clique no horário na agenda daquele dia.',
+  const HELP={fixa:'Horário fixo: vaga garantida toda semana, sem marcar no dia anterior e sem check-in. A descrição aparece na agenda (ex.: Quinto Set). Se as quadras têm horários diferentes, crie um horário fixo para cada quadra. Para cancelar uma data, clique no horário na agenda daquele dia.',
     aula:'Aula fixa: bloqueia as quadras nos dias e horários do professor, sem check-in. Para liberar uma data, clique na aula na agenda daquele dia.',
     manut:'Reservas que caírem no bloqueio são canceladas e os jogadores, avisados.',clima:'Reservas que caírem no bloqueio são canceladas e os jogadores, avisados.'};
-  const syncT=()=>{const t=$('#bt').value;$('#bpw').style.display=t==='aula'?'':'none';$('#bsw').style.display=t==='fixa'?'':'none';
+  const syncT=()=>{const t=$('#bt').value;$('#bpw').style.display=t==='aula'?'':'none';$('#bml').textContent=t==='fixa'?'Descrição (aparece na agenda)':t==='aula'?'Observação':'Motivo';
     $('#bw').querySelector('[data-w="d"]').disabled=t==='fixa';if(t==='fixa'){setW('r');$('#bf').value=hm(mins($('#bi').value)+DUR)}
-    $('#bm').placeholder=t==='fixa'?'Opcional. Ex.: grupo de duplas de terça':t==='aula'?'Opcional. Ex.: turma infantil':'Ex.: troca da rede, quadra encharcada';$('#bhelp').textContent=HELP[t]};
+    $('#bm').placeholder=t==='fixa'?'Ex.: Quinto Set':t==='aula'?'Opcional. Ex.: turma infantil':'Ex.: troca da rede, quadra encharcada';$('#bhelp').textContent=HELP[t]};
   $('#bt').onchange=syncT;$('#bi').addEventListener('change',()=>{if($('#bt').value==='fixa')$('#bf').value=hm(mins($('#bi').value)+DUR)});
   $('#bw').onclick=e=>{const b=e.target.closest('[data-w]');if(!b||b.disabled)return;setW(b.dataset.w)};
   syncT();
   $('#bsv').onclick=()=>{const be=$('#be'),fail=t=>{be.textContent=t;be.hidden=false};
     const courts=[...$('#bc').querySelectorAll('input:checked')].map(i=>i.value),ini=$('#bi').value,fim=$('#bf').value,tipo=$('#bt').value;
     if(!courts.length)return fail('Escolha ao menos uma quadra.');if(mins(fim)<=mins(ini))return fail('O horário final precisa ser depois do inicial.');
-    if(tipo==='fixa'){if(!$('#bs').value)return fail('Escolha o sócio titular do horário fixo.');if(courts.length!==1)return fail('O horário fixo é de uma quadra só. Para duas quadras, crie dois horários fixos.');
-      const sl=slotsOf(C(courts[0]));if(!sl.includes(ini))return fail(`O início precisa ser um horário da grade da ${C(courts[0]).nome}: ${sl.join(', ')}.`);
-      if((mins(fim)-mins(ini))%DUR)return fail(`O fim precisa fechar a grade: ${[1,2,3].map(k=>hm(mins(ini)+k*DUR)).filter(t=>mins(t)<=CLOSE).join(', ')} (1, 2 ou 3 horários seguidos).`)}
-    const b={id:'k'+Date.now(),tipo,prof:tipo==='aula'?$('#bp').value:null,socio:tipo==='fixa'?$('#bs').value:null,courts,ini,fim,exc:[],motivo:$('#bm').value.trim()||(tipo==='aula'?'Aulas':'')};
+    if(tipo==='fixa'&&!$('#bm').value.trim())return fail('Escreva a descrição do horário fixo (ex.: Quinto Set).');
+    const b={id:'k'+Date.now(),tipo,prof:tipo==='aula'?$('#bp').value:null,courts,ini,fim,exc:[],motivo:$('#bm').value.trim()||(tipo==='aula'?'Aulas':'')};
     if(w==='d'){if(!$('#bd').value)return fail('Informe a data.');b.date=$('#bd').value;b.dows=null}
     else{b.dows=[...$('#bdw').querySelectorAll('input:checked')].map(i=>+i.value);if(!b.dows.length)return fail('Marque os dias da semana.');b.date=null;b.de=$('#bde').value||null;b.ate=$('#bae').value||null}
     if((tipo==='manut'||tipo==='clima')&&!b.motivo)return fail('Descreva o motivo do bloqueio.');
+    if(tipo==='fixa'||tipo==='aula'){
+      const offs=courts.map(C).filter(c=>{const sl=slotsOf(c);return !sl.includes(ini)||!sl.map(t=>hm(mins(t)+DUR)).includes(fim)});
+      if(offs.length){const det=offs.map(c=>{const occ=slotsOf(c).filter(t=>mins(t)<mins(fim)&&mins(t)+DUR>mins(ini));
+          return `<li><b>${esc(c.nome)}</b> — a grade dela é ${slotsOf(c).filter(t=>Math.abs(mins(t)-mins(ini))<=DUR).join(', ')}… Ficam ocupados: <b>${occ.map(t=>t+'–'+hm(mins(t)+DUR)).join(' e ')}</b>.</li>`}).join('');
+        return dlg('Horário fora da grade',`<p style="margin:0">${ini}–${fim} não coincide com a grade de 1h30 de cada quadra. Na agenda, ${tipo==='fixa'?'o horário fixo':'a aula'} ocupa os horários inteiros que ele toca:</p><ul style="margin:0;padding-left:18px">${det}</ul><p class="sub" style="margin:0">Se der, ajuste para um horário da grade e libere mais horários para os sócios.</p>`,
+          '<button class="btn" id="offadj">Voltar e ajustar</button><button class="btn pri" id="offok">Salvar assim mesmo</button>',()=>{$('#offadj').onclick=close;$('#offok').onclick=()=>{close();addBlock(b)}})}
+    }
     addBlock(b);
   };
   ap.querySelectorAll('[data-rain]').forEach(x=>x.onclick=()=>{const d=x.dataset.rain;let ini='06:00';if(d===TODAY){const n=nowMin();ini=hm(Math.min(CLOSE-30,Math.ceil(Math.max(n,OPEN)/30)*30))}
     addBlock({id:'k'+Date.now(),tipo:'clima',prof:null,courts:['Q1','Q2'],ini,fim:'23:00',date:d,dows:null,exc:[],motivo:'Chuva — quadras descobertas fechadas'})});
-  ap.querySelectorAll('[data-db]').forEach(x=>x.onclick=()=>{const bl=S.blocks.find(k=>k.id===x.dataset.db),fx=bl.tipo==='fixa';dlg(fx?'Encerrar horário fixo':'Remover',`<p style="margin:0">${fx?`Encerrar o horário fixo de <b>${esc(M(bl.socio)?.nome||'?')}</b> (${esc(whenTxt(bl))}, ${bl.courts.join(', ')}, ${bl.ini}–${bl.fim})? O horário volta a ficar livre para reservas.`:`Remover ${esc(blkLabel(bl))} (${esc(whenTxt(bl))}, ${bl.ini}–${bl.fim})?`}</p>`,`<button class="btn dan" id="okdb">${fx?'Encerrar':'Remover'}</button>`,()=>{$('#okdb').onclick=async()=>{const {error}=await sb.from('bloqueios').delete().eq('id',bl.id);if(error)return err(msgErr(error));close();await load();toast(fx?'Horário fixo encerrado.':'Bloqueio removido.')}})});
+  ap.querySelectorAll('[data-db]').forEach(x=>x.onclick=()=>{const bl=S.blocks.find(k=>k.id===x.dataset.db),fx=bl.tipo==='fixa';dlg(fx?'Encerrar horário fixo':'Remover',`<p style="margin:0">${fx?`Encerrar o horário fixo <b>${esc(bl.motivo||'')}</b> (${esc(whenTxt(bl))}, ${bl.courts.join(', ')}, ${bl.ini}–${bl.fim})? O horário volta a ficar livre para reservas.`:`Remover ${esc(blkLabel(bl))} (${esc(whenTxt(bl))}, ${bl.ini}–${bl.fim})?`}</p>`,`<button class="btn dan" id="okdb">${fx?'Encerrar':'Remover'}</button>`,()=>{$('#okdb').onclick=async()=>{const {error}=await sb.from('bloqueios').delete().eq('id',bl.id);if(error)return err(msgErr(error));close();await load();toast(fx?'Horário fixo encerrado.':'Bloqueio removido.')}})});
 }
 async function addBlock(b){
   const p={tipo:b.tipo,professor_id:b.prof||'',socio_id:b.socio||'',quadras:b.courts,data:b.date||'',dias_semana:b.dows||null,vigencia_inicio:b.de||'',vigencia_fim:b.ate||'',hora_inicio:b.ini,hora_fim:b.fim,motivo:b.motivo||''};
@@ -585,7 +585,7 @@ function agendaPage(P,date){
     if(z0>OPEN){const bl=blockAt(date,c.id,OPEN,z0);box(x,Y(OPEN)+0.3,w,Y(z0)-Y(OPEN)-0.6,bl?bl.tipo:'pre',[[`${z0-OPEN>30?'06:00 - '+hm(z0)+'  ':''}${bl?blkLabel(bl):'Sem marcação'}`,6.5,false,MUT]])}
     slotsOf(c).forEach(s=>{const a=mins(s),bl=blockAt(date,c.id,a,a+DUR),bk=bookingAt(date,c.id,s),y=Y(a)+0.3,h=Y(a+DUR)-Y(a)-0.6,L=[[`${s} - ${hm(a+DUR)}`,8,true]];
       let kind='free';
-      if(bl){kind=bl.tipo;L[0][0]+='  '+blkLabel(bl);if(bl.tipo==='aula')L[0][3]=RED;if(bl.tipo==='fixa')L[0][3]=[30,122,79];if(bl.tipo!=='aula'&&bl.motivo&&(bl.tipo!=='fixa'||S.me))L.push([bl.motivo,7,false,MUT])}
+      if(bl){kind=bl.tipo;L[0][0]+='  '+blkLabel(bl);if(bl.tipo==='aula')L[0][3]=RED;if(bl.tipo==='fixa')L[0][3]=[30,122,79];if(bl.tipo==='fixa'){if(bl.ini!==s||bl.fim!==hm(a+DUR))L.push([`Horário fixo ${bl.ini}-${bl.fim}`,7,false,MUT])}else if(bl.tipo!=='aula'&&bl.motivo)L.push([bl.motivo,7,false,MUT])}
       else if(bk){kind='booked';
         if(!S.me)L.push(['Reservada',7.5,false,MUT]);
         else{L[0][0]+=' · '+bk.tipo;const ps=bk.players;

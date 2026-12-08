@@ -128,7 +128,7 @@ create index if not exists reserva_jogadores_socio_idx on public.reserva_jogador
 
 create table if not exists public.bloqueios (
   id               uuid primary key default gen_random_uuid(),
-  tipo             text not null,   -- fixa = horário fixo de sócio · aula · manut · clima
+  tipo             text not null,   -- fixa = horário fixo de sócios (ex.: grupo "Quinto Set") · aula · manut · clima
   professor_id     uuid references public.socios(id) on delete set null,
   socio_id         uuid references public.socios(id) on delete cascade,  -- titular do horário fixo
   quadras          text[] not null,
@@ -152,7 +152,7 @@ alter table public.bloqueios drop constraint if exists bloqueios_tipo_check;
 alter table public.bloqueios add constraint bloqueios_tipo_check check (tipo in ('fixa','aula','manut','clima'));
 alter table public.bloqueios drop constraint if exists bloqueios_fixa_check;
 alter table public.bloqueios add constraint bloqueios_fixa_check
-  check (tipo <> 'fixa' or (socio_id is not null and dias_semana is not null and array_length(quadras, 1) = 1));
+  check (tipo <> 'fixa' or (dias_semana is not null and length(btrim(coalesce(motivo, ''))) > 0)) not valid;
 
 create table if not exists public.desbloqueios (
   id          uuid primary key default gen_random_uuid(),
@@ -354,10 +354,6 @@ begin
       from public.reservas r join public.reserva_jogadores rj on rj.reserva_id = r.id
      where rj.socio_id = s.id and r.status = 'ativa' and r.data = p_data
        and r.data + r.hora_inicio + make_interval(mins => c.duracao_min) > agora;
-    -- o horário fixo do sócio também conta como jogo em aberto no dia
-    abertas := abertas + (select count(*) from public.bloqueios b
-                           where b.tipo = 'fixa' and b.socio_id = s.id and public.bloqueio_cobre(b, p_data)
-                             and p_data + b.hora_fim > agora);
     if abertas >= c.limite_dia then
       raise exception '% já tem reserva em aberto neste dia. Só é possível marcar outro horário depois que o jogo terminar.', s.nome;
     end if;
@@ -433,10 +429,18 @@ end $$;
 -- e a lista volta para a tela. Chamando de novo com true, o bloqueio é criado e elas são canceladas.
 create or replace function public.criar_bloqueio(p jsonb, p_confirmar boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare b public.bloqueios; o public.bloqueios; c public.configuracoes; tit public.socios; qd public.quadras; lista jsonb; n int; rotulo text;
+declare b public.bloqueios; o public.bloqueios; c public.configuracoes; lista jsonb; n int; rotulo text;
 begin
   if not public.is_admin() then raise exception 'Apenas a administração cria bloqueios.'; end if;
   select * into c from public.configuracoes where id = 1;
+  if p ->> 'tipo' = 'fixa' then
+    if length(btrim(coalesce(p ->> 'motivo', ''))) = 0 then
+      raise exception 'Escreva a descrição do horário fixo (ex.: grupo Quinto Set).';
+    end if;
+    if not (p ? 'dias_semana') or jsonb_typeof(p -> 'dias_semana') <> 'array' then
+      raise exception 'O horário fixo precisa ter os dias da semana.';
+    end if;
+  end if;
   insert into public.bloqueios (tipo, professor_id, socio_id, quadras, data, dias_semana, vigencia_inicio, vigencia_fim,
                                 hora_inicio, hora_fim, motivo, criado_por)
   values (p ->> 'tipo', nullif(p ->> 'professor_id', '')::uuid, nullif(p ->> 'socio_id', '')::uuid,
@@ -449,17 +453,6 @@ begin
           (select id from public.socios where user_id = auth.uid()))
   returning * into b;
 
-  if b.tipo = 'fixa' then
-    select * into tit from public.socios where id = b.socio_id;
-    if tit.id is null or tit.perfil = 'professor' then raise exception 'Escolha o sócio titular do horário fixo.'; end if;
-    select * into qd from public.quadras where id = b.quadras[1];
-    -- começa num horário da grade e ocupa 1 ou mais horários seguidos (1h30, 3h, 4h30...)
-    if (public.minutos(b.hora_inicio) - public.minutos(qd.referencia)) % c.duracao_min <> 0
-       or (public.minutos(b.hora_fim) - public.minutos(b.hora_inicio)) % c.duracao_min <> 0
-       or b.hora_inicio < c.abertura or b.hora_fim > c.fechamento then
-      raise exception 'O horário fixo precisa seguir a grade da % (início e fim em horários da grade).', qd.nome;
-    end if;
-  end if;
 
   -- não deixa sobrepor dois horários fixos/aulas recorrentes na mesma quadra
   if b.tipo in ('fixa','aula') and b.dias_semana is not null then
@@ -472,8 +465,7 @@ begin
      limit 1;
     if o.id is not null then
       raise exception 'Já existe % nesse dia e horário (%–%). Remova ou ajuste o existente antes.',
-        case o.tipo when 'fixa' then 'um horário fixo de ' || coalesce((select nome from public.socios where id = o.socio_id), 'sócio')
-                    else 'aula' end,
+        case o.tipo when 'fixa' then 'o horário fixo "' || coalesce(o.motivo, '') || '"' else 'aula' end,
         to_char(o.hora_inicio, 'HH24:MI'), to_char(o.hora_fim, 'HH24:MI');
     end if;
   end if;
@@ -497,7 +489,7 @@ begin
   rotulo := case b.tipo when 'fixa' then 'Horário fixo' when 'aula' then 'Aula' when 'manut' then 'Manutenção' else 'Chuva / clima' end;
   update public.reservas set status = 'cancelada', cancelado_em = now(),
          cancelado_por = b.criado_por,
-         motivo = 'Cancelada por bloqueio: ' || rotulo || coalesce(' (' || case when b.tipo in ('manut','clima') then b.motivo end || ')', '')
+         motivo = 'Cancelada por bloqueio: ' || rotulo || coalesce(' (' || case when b.tipo in ('fixa','manut','clima') then b.motivo end || ')', '')
    where id in (select (x ->> 'id')::uuid from jsonb_array_elements(lista) x);
   return jsonb_build_object('pendente', false, 'id', b.id, 'cancelados', n);
 end $$;
