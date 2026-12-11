@@ -5,8 +5,14 @@ const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const parse=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
 const addD=(s,n)=>{const d=parse(s);d.setDate(d.getDate()+n);return ymd(d)};
-let TODAY=ymd(new Date()),TOM=addD(TODAY,1);
-const refreshDates=()=>{TODAY=ymd(new Date());TOM=addD(TODAY,1)};
+/* Relógio: o site segue a hora oficial do servidor no fuso de Porto Alegre,
+   mesmo que o celular ou o computador esteja com a hora ou o fuso errados. */
+let SKEW=0;
+const SPF=(()=>{try{return new Intl.DateTimeFormat('en-US',{timeZone:'America/Sao_Paulo',year:'numeric',month:'numeric',day:'numeric',hour:'numeric',minute:'numeric',second:'numeric',hourCycle:'h23'})}catch(e){return null}})();
+const spDate=ms=>{if(!SPF)return new Date(ms);const p={};SPF.formatToParts(new Date(ms)).forEach(x=>p[x.type]=x.value);return new Date(+p.year,+p.month-1,+p.day,(+p.hour)%24,+p.minute,+p.second)};
+const nowD=()=>spDate(Date.now()+SKEW);
+let TODAY=ymd(nowD()),TOM=addD(TODAY,1);
+const refreshDates=()=>{TODAY=ymd(nowD());TOM=addD(TODAY,1)};
 const DOW=['dom','seg','ter','qua','qui','sex','sáb'],DOWL=['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
 const fmtD=s=>{const d=parse(s);return DOW[d.getDay()]+' '+pad(d.getDate())+'/'+pad(d.getMonth()+1)};
 const mins=t=>{const[h,m]=t.split(':').map(Number);return h*60+m};
@@ -89,7 +95,7 @@ const cpfFmt=v=>{const c=cpfDig(v);return c.length===11?c.replace(/(\d{3})(\d{3}
 const cpfMask=v=>{const c=cpfDig(v);return c.length===11?'***.'+c.slice(3,6)+'.'+c.slice(6,9)+'-**':''};
 const cpfInput=el=>{if(el)el.oninput=()=>{const c=cpfDig(el.value).slice(0,11);el.value=c.replace(/^(\d{3})(\d)/,'$1.$2').replace(/^(\d{3})\.(\d{3})(\d)/,'$1.$2.$3').replace(/\.(\d{3})(\d{1,2})$/,'.$1-$2')}};
 const hhmm=t=>String(t||'').slice(0,5);
-const localHM=iso=>{if(!iso)return null;const d=new Date(iso);return pad(d.getHours())+':'+pad(d.getMinutes())};
+const localHM=iso=>{if(!iso)return null;const d=spDate(new Date(iso).getTime());return pad(d.getHours())+':'+pad(d.getMinutes())};
 async function load(quiet){
   refreshDates();if(day<TODAY)day=TODAY;
   if(!sb){S.ready=true;S.erro='config';render();return}
@@ -142,7 +148,6 @@ const short=id=>{if(isG(id)){const p=id.slice(2).split(' ');return p[0]+' '+(p.l
 const first=id=>isG(id)?id.slice(2).split(' ')[0]+' (conv.)':M(id)?.nome.split(' ')[0]||'?';
 const firstOf=c=>{let x=mins(c.ini);while(x-DUR>=OPEN)x-=DUR;return x};
 const slotsOf=c=>{const o=[];for(let x=firstOf(c);x+DUR<=CLOSE;x+=DUR)o.push(hm(x));return o};
-const nowD=()=>new Date();
 const nowMin=()=>{const n=nowD();return n.getHours()*60+n.getMinutes()};
 const started=(date,slot)=>date<TODAY||(date===TODAY&&mins(slot)<=nowMin());
 const windowOpen=date=>date===TODAY||(date===TOM&&nowMin()>=S.rules.abre*60);
@@ -153,8 +158,8 @@ const at=(date,min)=>{const d=parse(date);d.setMinutes(min);return d.getTime()};
 const nowT=()=>nowD().getTime();
 const ciOpen=b=>at(b.date,mins(b.slot)-S.rules.ciAntes),ciClose=b=>at(b.date,mins(b.slot)+DUR+S.rules.ciPrazo);
 const ciState=b=>b.status!=='ativa'?'x':b.checkin?'ok':b.noshow?'miss':nowT()<ciOpen(b)?'wait':nowT()<=ciClose(b)?'open':'miss';
-const fmtT=t=>{const d=new Date(t);return pad(d.getDate())+'/'+pad(d.getMonth()+1)+' às '+pad(d.getHours())+':'+pad(d.getMinutes())};
-const hmT=t=>{const d=new Date(t);return pad(d.getHours())+':'+pad(d.getMinutes())};
+const fmtT=t=>{const d=spDate(new Date(t).getTime());return pad(d.getDate())+'/'+pad(d.getMonth()+1)+' às '+pad(d.getHours())+':'+pad(d.getMinutes())};
+const hmT=t=>{const d=spDate(new Date(t).getTime());return pad(d.getHours())+':'+pad(d.getMinutes())};
 const isBlk=m=>!!(m&&m.bloqAte&&m.bloqAte>nowT());
 const pendCI=()=>[];   // check-in desativado
 function applyPenalties(){}
@@ -393,12 +398,14 @@ function drawMine(){
     $('#view').innerHTML=h;bindPush();return}
   h+=`<p class="sub" style="margin:-4px 0 12px">Não vai jogar? Cancele até a hora do jogo: o horário fica livre para outro sócio.</p>`;
   if(isBlk(u))h+=`<div class="msg bad">${esc(blkMsg(u))}</div>`;
-  const list=S.bookings.filter(b=>b.players.includes(u.id)).sort((a,b)=>(b.date+b.slot).localeCompare(a.date+a.slot));
+  // Ativas: somem quando o jogo termina. Canceladas: ficam até 24 h depois do horário marcado.
+  const ate24h=r=>r.date>=TODAY||(r.date===addD(TODAY,-1)&&nowMin()<mins(r.slot));
+  const list=S.bookings.filter(b=>b.players.includes(u.id)&&(b.status==='ativa'?!ended(b):ate24h(b))).sort((a,b)=>(a.date+a.slot).localeCompare(b.date+b.slot));
   h+=list.length?'<div class="list">'+list.map(b=>{const past=started(b.date,b.slot),c=C(b.court),tit=b.players[0]===u.id;
     let act;
     if(b.status!=='ativa')act='<span class="tag bad">Cancelada</span>';
     else act=`${past?(ended(b)?'<span class="tag mut">Realizada</span>':'<span class="tag info">Em andamento</span>'):'<span class="tag ok">Confirmada</span>'}${!past&&tit?`<button class="btn sm dan" data-cx="${b.id}">Cancelar</button><span class="tag mut">cancelar até ${b.slot}</span>`:''}${!tit?`<span class="tag mut">Titular: ${esc(short(b.players[0]))}</span>`:''}${b.porAdm&&tit?'<span class="tag info">marcado pela administração</span>':''}`;
-    return `<div class="it"><div class="when">${b.slot}<small>${fmtD(b.date)}</small></div><div class="grow"><b>${esc(c.nome)}</b> · ${c.tipo} · ${b.tipo}<br><span class="sub" style="margin:0">${b.players.map(p=>esc(full(p))).join(' · ')}</span>${b.motivo?`<br><span class="sub" style="margin:0;color:var(--bad)">${esc(b.motivo)}</span>`:''}</div><div class="row" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${act}</div></div>`}).join('')+'</div>':`<div class="card empty">Você ainda não tem reservas. <a href="#agenda">Ver horários livres</a></div>`;
+    return `<div class="it"><div class="when">${b.slot}<small>${fmtD(b.date)}</small></div><div class="grow"><b>${esc(c.nome)}</b> · ${c.tipo} · ${b.tipo}<br><span class="sub" style="margin:0">${b.players.map(p=>esc(full(p))).join(' · ')}</span>${b.motivo?`<br><span class="sub" style="margin:0;color:var(--bad)">${esc(b.motivo)}</span>`:''}</div><div class="row" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${act}</div></div>`}).join('')+'</div>':`<div class="card empty">Você não tem jogos marcados. <a href="#agenda">Ver horários livres</a></div>`;
   $('#view').innerHTML=h;bindPush();
   $('#view').querySelectorAll('[data-cx]').forEach(b=>b.onclick=()=>cancelDlg(S.bookings.find(x=>x.id===b.dataset.cx)));
 }
@@ -608,7 +615,7 @@ function agendaPage(P,date){
   P.col(...RED);P.text(dow,bx+bw/2+1,10.2,20,true,'center');
   P.col(...NAVY);P.text(dt,bx+bw/2+1,15.4,10.5,true,'center');
   // linha de informações
-  const off=Math.round((dd-parse(TODAY))/864e5),wx=off>=0&&off<WX.length?WX[off]:null,now=new Date();
+  const off=Math.round((dd-parse(TODAY))/864e5),wx=off>=0&&off<WX.length?WX[off]:null,now=nowD();
   P.col(...MUT);P.text(`Emitido em ${now.toLocaleDateString('pt-BR')} às ${pad(now.getHours())}:${pad(now.getMinutes())}${u?' por '+u.nome:''}`,M,25,7);
   if(date>TODAY){P.col(...RED);P.text('IMPRESSO ANTECIPADAMENTE: reservas feitas depois deste horário não aparecem. Confira no sistema.',W/2,25,7,true,'center')}
   if(wx){const mm=wx.reduce((s,r)=>s+r[5],0),pc=Math.max(...wx.map(r=>r[4]));P.col(...(pc>=60?RED:MUT));
@@ -694,8 +701,15 @@ $('#view').addEventListener('click',e=>{
   const s=e.target.closest('.s[data-c]');if(s)cellDlg(s.dataset.c,s.dataset.s);
 });
 $('#view').addEventListener('change',e=>{if(e.target.id==='pick'&&e.target.value){day=e.target.value;drawAgenda()}});
+async function syncClock(){
+  try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),4000);
+    const t0=Date.now(),r=await fetch('/api/hora',{cache:'no-store',signal:ac.signal});clearTimeout(to);
+    if(r.ok){const j=await r.json(),t1=Date.now();if(j&&typeof j.agora==='number'&&t1-t0<4000)SKEW=Math.round(j.agora+(t1-t0)/2-t1)}}catch(e){}
+  const old=TODAY;refreshDates();if(day===old)day=TODAY;
+}
 async function init(){
   render();fetchWx();setInterval(fetchWx,60*60000);
+  await syncClock();setInterval(syncClock,30*60000);
   if(sb){
     sb.auth.onAuthStateChange((ev)=>{if(ev==='PASSWORD_RECOVERY')setTimeout(newPassDlg,300);else if(ev==='SIGNED_OUT')load()});
     try{sb.channel('agenda').on('postgres_changes',{event:'*',schema:'public',table:'reservas'},loadSoon).on('postgres_changes',{event:'*',schema:'public',table:'bloqueios'},loadSoon).subscribe()}catch(e){}

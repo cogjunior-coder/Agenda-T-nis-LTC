@@ -18,7 +18,7 @@ Site de marcação das quadras do LTC, publicado com **GitHub + Supabase + Verce
 | `supabase.sql` | Cria as tabelas e as regras no banco | Só rodar (passo 2) |
 | `logo.png` | Logo do LTC | Não |
 | `manifest.json` e pasta `icons` | Ícone e nome do atalho na tela de início do celular | Não |
-| `sw.js`, `package.json`, pasta `api` | Notificações no celular (servidor no Vercel) | Não |
+| `sw.js`, `package.json`, pasta `api` | Notificações no celular e hora oficial do site (servidor no Vercel) | Não |
 | `supabase_notificacoes.sql` | Fila e agendador das notificações | Só rodar 1 vez |
 | `README.md` | Este passo a passo | Não |
 
@@ -185,6 +185,13 @@ Inclui: fim do check-in e da penalidade automática, cancelamento até a hora do
 8. **Teste no seu celular:** abra o site pelo **ícone da tela de início**, entre na conta e, em **Minhas reservas**, toque em **Ativar notificações**. Chega uma notificação de teste. Depois, em **Administração → Avisos**, envie um aviso para você mesmo.
 
 > Se as notificações derem problema, o resto do site continua funcionando. Para esconder o botão dos sócios enquanto resolve, troque `notificacoes: true` por `false` no `config.js` e suba de novo.
+
+### Ajustes de 11/12/2026 (depois da atualização acima)
+
+- **Minhas reservas** mostra só os jogos em aberto: o jogo some quando termina; o cancelado some 24 h depois do horário marcado. O histórico continua em **Administração → Reservas**.
+- **Hora do site:** a tela segue a hora oficial do servidor, no fuso de Porto Alegre, mesmo com o celular atrasado, adiantado ou em outro fuso (arquivo `api/hora.js`).
+
+Para aplicar: **GitHub → Add file → Upload files**, arraste o `app.js`, o `README.md` e a **pasta `api` inteira** → **Commit changes**. Conferir: `https://agendatenis-ltc.vercel.app/api/hora` mostra `{"agora":…}`.
 
 ## Como atualizar o site no futuro
 
