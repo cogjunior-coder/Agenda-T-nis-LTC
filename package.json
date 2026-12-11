@@ -1,0 +1,8 @@
+{
+  "name": "ltc-reservas",
+  "private": true,
+  "description": "Reserva de Quadras de Tênis do Lindóia Tênis Clube — funções de notificação (pasta api)",
+  "dependencies": {
+    "web-push": "^3.6.7"
+  }
+}

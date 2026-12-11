@@ -19,6 +19,53 @@ const ICON={sun:'<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4
 const CFG=window.LTC_CONFIG||{};
 const sb=(window.supabase&&CFG.supabaseUrl&&CFG.supabaseAnonKey&&!/COLE_AQUI/.test(CFG.supabaseUrl+CFG.supabaseAnonKey))
   ?window.supabase.createClient(CFG.supabaseUrl,CFG.supabaseAnonKey):null;
+// ---------- Notificações no celular ----------
+// Depois de uma ação que gera notificação, pede ao servidor para enviar já (sem esperar o minuto do agendador).
+async function poke(){try{const {data}=await sb.auth.getSession();const t=data&&data.session&&data.session.access_token;if(t)fetch('/api/tick',{method:'POST',headers:{Authorization:'Bearer '+t}}).catch(()=>{})}catch(e){}}
+if(sb){const _rpc=sb.rpc.bind(sb),MUTA=['criar_reserva','cancelar_reserva','bloquear_socio','criar_bloqueio','liberar_data_bloqueio','desbloquear_socio','enviar_aviso','notificacao_teste'];
+  sb.rpc=(fn,args,opts)=>MUTA.includes(fn)?Promise.resolve(_rpc(fn,args,opts)).then(r=>{if(r&&!r.error)poke();return r}):_rpc(fn,args,opts)}
+const PUSH={
+  ok:()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window,
+  ios:()=>/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1),
+  app:()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true,
+  st:null,
+  async sub(){const r=await navigator.serviceWorker.getRegistration('/');return r?r.pushManager.getSubscription():null},
+  async status(){
+    if(!sb)return 'unsupported';
+    if(!PUSH.ok())return PUSH.ios()&&!PUSH.app()?'needs-home':'unsupported';
+    if(Notification.permission==='denied')return 'denied';
+    try{return (await PUSH.sub())?'on':'off'}catch(e){return 'off'}},
+  async save(s){const j=s.toJSON();const {error}=await sb.rpc('push_registrar',{p_endpoint:j.endpoint,p_p256dh:j.keys.p256dh,p_auth:j.keys.auth,p_aparelho:navigator.userAgent.slice(0,120)});if(error)throw error},
+  async enable(){
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted')throw new Error(perm==='denied'?'denied':'Permissão não concedida.');
+    const reg=await navigator.serviceWorker.register('/sw.js');await navigator.serviceWorker.ready;
+    let s=await reg.pushManager.getSubscription();
+    if(!s){const k=await fetch('/api/push-key').then(r=>r.json()).catch(()=>({}));
+      if(!k.publicKey)throw new Error(k.error||'O servidor de notificações não respondeu. Tente mais tarde.');
+      const raw=atob(k.publicKey.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((k.publicKey.length+3)%4));
+      s=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:Uint8Array.from(raw,c=>c.charCodeAt(0))})}
+    await PUSH.save(s);await sb.rpc('notificacao_teste')},
+  async disable(){try{const s=await PUSH.sub();if(s){await sb.rpc('push_remover',{p_endpoint:s.endpoint});await s.unsubscribe()}}catch(e){}},
+  // ao abrir o site logado: garante que este aparelho está ligado à conta certa
+  async sync(){try{if(!sb||!PUSH.ok()||Notification.permission!=='granted')return;const s=await PUSH.sub();if(s&&S.me)await PUSH.save(s)}catch(e){}}
+};
+async function refreshPush(){const st=await PUSH.status();if(st!==PUSH.st){PUSH.st=st;if((location.hash||'').includes('minhas'))render()}}
+function pushBar(){
+  const s=PUSH.st;if(!CFG.notificacoes||!s||s==='unsupported')return '';
+  const bell='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+  if(s==='on')return `<div class="msg ok pushbar">${bell}<span>Notificações ativadas neste aparelho.</span><button class="btn sm" id="pushOff">Desativar</button></div>`;
+  if(s==='needs-home')return `<div class="msg info pushbar">${bell}<span><b>Notificações no iPhone:</b> adicione o site à Tela de Início, abra pelo ícone do LTC e ative aqui.</span></div>`;
+  if(s==='denied')return `<div class="msg warn pushbar">${bell}<span>As notificações estão bloqueadas neste aparelho. Libere nos ajustes do celular (Notificações).</span></div>`;
+  return `<div class="msg info pushbar">${bell}<span><b>Receba avisos no celular:</b> quando alguém marcar você, cancelamentos, bloqueios e avisos do clube.</span><button class="btn sm pri" id="pushOn">Ativar notificações</button></div>`;
+}
+function bindPush(){
+  const on=$('#pushOn');if(on)on.onclick=async()=>{on.disabled=true;on.textContent='Ativando…';
+    try{await PUSH.enable();PUSH.st='on';toast('Notificações ativadas. Enviamos uma de teste para este aparelho.')}
+    catch(e){PUSH.st=await PUSH.status();toast(PUSH.st==='denied'||String(e&&e.message)==='denied'?'Permissão negada. Libere nos ajustes do celular.':'Não foi possível ativar: '+(e&&e.message||e))}
+    render()};
+  const off=$('#pushOff');if(off)off.onclick=async()=>{off.disabled=true;await PUSH.disable();PUSH.st=await PUSH.status();toast('Notificações desativadas neste aparelho.');render()};
+}
 let S={courts:[],members:[],bookings:[],blocks:[],rules:{abre:8,limite:1,ciAntes:120,ciPrazo:60,pena:7,cancAntes:60},me:null,ready:false,erro:''};
 let day=TODAY,wxDay=0,admTab='pre';
 const msgErr=e=>{const m=String(e&&(e.message||e.error_description||e)||'Erro desconhecido.');
@@ -66,17 +113,17 @@ async function load(quiet){
         const [all,db]=await Promise.all([sb.from('socios').select('*').order('nome'),sb.from('desbloqueios').select('*').order('em')]);
         if(all.error)throw all.error;
         const dmap={};(db.data||[]).forEach(d=>{(dmap[d.socio_id]=dmap[d.socio_id]||[]).push({quando:fmtT(Date.parse(d.em)),motivo:d.motivo})});
-        members=all.data.map(m=>({id:m.id,nome:m.nome,mat:m.cpf,email:m.email,papel:m.perfil,adimp:m.adimplente,ativa:!!m.user_id,bloqAte:m.bloqueado_ate?Date.parse(m.bloqueado_ate):null,bloqRef:m.bloqueio_reserva,desbloq:dmap[m.id]||[]}));
+        members=all.data.map(m=>({id:m.id,nome:m.nome,mat:m.cpf,email:m.email,papel:m.perfil,adimp:m.adimplente,ativa:!!m.user_id,bloqAte:m.bloqueado_ate?Date.parse(m.bloqueado_ate):null,bloqRef:m.bloqueio_reserva,bloqMot:m.bloqueio_motivo||'',desbloq:dmap[m.id]||[]}));
       }else{
         const ns=await sb.rpc('nomes_socios');if(ns.error)throw ns.error;
         members=ns.data.map(m=>({id:m.id,nome:m.nome,mat:'',papel:m.perfil,adimp:m.apto,ativa:m.apto}));
-        if(meRow){const i=members.findIndex(m=>m.id===meRow.id);const mine={id:meRow.id,nome:meRow.nome,mat:meRow.cpf,email:meRow.email,papel:meRow.perfil,adimp:meRow.adimplente,ativa:true,bloqAte:meRow.bloqueado_ate?Date.parse(meRow.bloqueado_ate):null,bloqRef:meRow.bloqueio_reserva};if(i>=0)members[i]=mine;else members.push(mine)}
+        if(meRow){const i=members.findIndex(m=>m.id===meRow.id);const mine={id:meRow.id,nome:meRow.nome,mat:meRow.cpf,email:meRow.email,papel:meRow.perfil,adimp:meRow.adimplente,ativa:true,bloqAte:meRow.bloqueado_ate?Date.parse(meRow.bloqueado_ate):null,bloqRef:meRow.bloqueio_reserva,bloqMot:meRow.bloqueio_motivo||''};if(i>=0)members[i]=mine;else members.push(mine)}
       }
     }
     S.members=members;S.me=meRow?meRow.id:null;S.uid=uid;
     S.bookings=rs.data.map(r=>{const js=(r.reserva_jogadores||[]).slice().sort((a,b)=>a.posicao-b.posicao);const tel={};
       const players=js.length?js.map(j=>{if(j.socio_id)return j.socio_id;const k='g:'+j.convidado_nome;tel[k]=j.convidado_tel||'';return k}):[r.titular_id];
-      return {id:r.id,date:r.data,court:r.quadra_id,slot:hhmm(r.hora_inicio),tipo:r.tipo,status:r.status,motivo:r.motivo,checkin:localHM(r.checkin_em),noshow:r.nao_utilizada,tardio:r.cancelamento_tardio,players,tel}});
+      return {id:r.id,date:r.data,court:r.quadra_id,slot:hhmm(r.hora_inicio),tipo:r.tipo,status:r.status,motivo:r.motivo,checkin:localHM(r.checkin_em),noshow:r.nao_utilizada,tardio:false,porAdm:!!(r.criado_por&&r.criado_por!==r.titular_id),players,tel}});
     S.blocks=bs.data.map(b=>({id:b.id,tipo:b.tipo,prof:b.professor_id,socio:b.socio_id,courts:b.quadras,ini:hhmm(b.hora_inicio),fim:hhmm(b.hora_fim),date:b.data,dows:b.dias_semana,de:b.vigencia_inicio,ate:b.vigencia_fim,exc:b.excecoes||[],motivo:b.motivo||''}));
     S.ready=true;S.erro='';
   }catch(e){S.ready=true;S.erro=msgErr(e)}
@@ -109,9 +156,9 @@ const ciState=b=>b.status!=='ativa'?'x':b.checkin?'ok':b.noshow?'miss':nowT()<ci
 const fmtT=t=>{const d=new Date(t);return pad(d.getDate())+'/'+pad(d.getMonth()+1)+' às '+pad(d.getHours())+':'+pad(d.getMinutes())};
 const hmT=t=>{const d=new Date(t);return pad(d.getHours())+':'+pad(d.getMinutes())};
 const isBlk=m=>!!(m&&m.bloqAte&&m.bloqAte>nowT());
-const pendCI=id=>S.bookings.filter(b=>b.players[0]===id&&ciState(b)==='open');
+const pendCI=()=>[];   // check-in desativado
 function applyPenalties(){}
-const blkMsg=u=>{const b=S.bookings.find(x=>x.id===u.bloqRef);return `Você está bloqueado para novas reservas até ${fmtT(u.bloqAte)}, porque não fez o check-in${b?` da reserva de ${fmtD(b.date)}, ${C(b.court).nome}, ${b.slot}`:''} e não cancelou com antecedência. Para desbloqueio antecipado, apresente a comprovação à administração.`};
+const blkMsg=u=>`Suas reservas estão bloqueadas pela administração até ${fmtT(u.bloqAte)}${u.bloqMot?' ('+u.bloqMot+')':''}. Dúvidas: procure a secretaria do LTC.`;
 const ended=b=>b.date<TODAY||(b.date===TODAY&&nowMin()>=(b.fim?mins(b.fim):mins(b.slot)+DUR));
 const openOn=(id,date)=>S.bookings.filter(b=>b.status==='ativa'&&b.date===date&&b.players.includes(id)&&!ended(b));
 const countDay=(id,date)=>openOn(id,date).length;
@@ -157,11 +204,11 @@ $('#wxd').addEventListener('click',e=>{const b=e.target.closest('[data-wx]');if(
 function drawWho(){
   const u=me();
   const pc=u&&u.papel!=='professor'?pendCI(u.id).length:0;
-  $('#who').innerHTML=(u&&u.papel!=='professor'?`<button id="ci" class="cib" aria-label="Fazer check-in${pc?' — '+pc+' reserva aguardando':''}">Fazer check-in${pc?`<i>${pc}</i>`:''}<small>${pc?'confirme seu horário':'suas reservas'}</small></button>`:'')+(u?`<button id="sw">${esc(u.nome)}<small>${u.papel==='admin'?'Administrador':u.papel==='professor'?'Professor':'Sócio'} · ${u.adimp?'adimplente':'inadimplente'} · trocar</small></button>`:`<button id="sw">Entrar<small>sócios cadastrados</small></button>`);
+  $('#who').innerHTML=(u?`<button id="sw">${esc(u.nome)}<small>${u.papel==='admin'?'Administrador':u.papel==='professor'?'Professor':'Sócio'} · ${u.adimp?'adimplente':'inadimplente'} · trocar</small></button>`:`<button id="sw">Entrar<small>sócios cadastrados</small></button>`);
   $('#navAdm').style.display=isAdm()?'':'none';
 }
 let ciFocus=false;
-$('#who').addEventListener('click',e=>{if(e.target.closest('#sw'))loginDlg();if(e.target.closest('#ci')){ciFocus=true;if(location.hash==='#minhas')render();else location.hash='minhas'}});
+$('#who').addEventListener('click',e=>{if(e.target.closest('#sw'))loginDlg();});
 
 /* ---------- agenda ---------- */
 function cellOf(date,c,slot){
@@ -187,7 +234,6 @@ function drawAgenda(){
   <div class="seg" role="group" aria-label="Dia"><button data-day="${TODAY}" aria-pressed="${day===TODAY}">Hoje<small>${fmtD(TODAY)}</small></button><button data-day="${TOM}" aria-pressed="${day===TOM}">Amanhã ${tomClosed?ICON.lock:''}<small>${fmtD(TOM)}</small></button></div>
   ${isAdm()?`<label class="f" style="width:170px">Outra data (adm.)<input type="date" id="pick" value="${day}"></label>`:''}
   ${DL?`<button class="btn" id="pdf"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/></svg>Imprimir agenda (PDF)</button>`:''}${DL&&isAdm()?`<button class="btn" id="ahead">Imprimir fim de semana / antecipado</button>`:''}</div>`;
-  if(u){const pc=pendCI(u.id)[0];if(pc)h+=`<div class="msg warn" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:200px"><b>Check-in pendente:</b> ${esc(C(pc.court).nome)}, ${fmtD(pc.date)}, ${pc.slot}–${hm(mins(pc.slot)+DUR)}. Confirme até ${hmT(ciClose(pc))} para não ficar ${S.rules.pena} dias sem reservar.</span><button class="btn pri sm" id="goci">Fazer check-in</button></div>`}
   if(S.erro==='config')h+=`<div class="msg bad">O site ainda não está ligado ao banco de dados: preencha o arquivo <b>config.js</b> com a URL e a chave do Supabase.</div>`;
   else if(S.erro)h+=`<div class="msg bad">${esc(S.erro)}</div>`;
   if(el)h+=`<div class="msg ${u&&(!u.adimp||isBlk(u))?'bad':'info'}">${esc(el)}</div>`;
@@ -206,7 +252,7 @@ function drawAgenda(){
       let cls=x.k,nm='',st='';
       if(x.bl){nm=blkLabel(x.bl);st=x.bl.tipo==='aula'?'Aula':x.bl.tipo==='fixa'?(x.bl.ini===s&&x.bl.fim===end?'Horário fixo':`Horário fixo · ${x.bl.ini}–${x.bl.fim}`):x.bl.motivo}
       else if(x.bk&&!S.me){nm='';st='Reservada'}
-      else if(x.bk){nm=x.bk.players.map(x.bk.tipo==='Duplas'?first:short).join(x.bk.tipo==='Duplas'?', ':' × ');st=x.k==='mine'?(x.bk.checkin?'Sua reserva · check-in feito':'Sua reserva'):x.bk.tipo}
+      else if(x.bk){nm=x.bk.players.map(x.bk.tipo==='Duplas'?first:short).join(x.bk.tipo==='Duplas'?', ':' × ');st=x.k==='mine'?'Sua reserva':x.bk.tipo}
       else if(x.k==='free'){nm='';st=started(day,s)?'Livre agora · reservar':'Livre · reservar'}
       else if(x.k==='past'){st='Encerrado'}
       else if(x.k==='closed'){st=day===TOM?'Abre às '+pad(S.rules.abre)+'h':'Fora da janela'}
@@ -234,11 +280,13 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
 
 function bookDlg(cid,slot){
   const c=C(cid),u=me(),adm=isAdm(),end=hm(mins(slot)+DUR);
-  const ok=S.members.filter(m=>m.ativa&&m.adimp&&m.papel!=='professor');
+  // a administração pode escolher qualquer sócio adimplente (mesmo sem conta) e reservar em nome de outro
+  const ok=S.members.filter(m=>(adm||m.ativa)&&m.adimp&&m.papel!=='professor'&&!isBlk(m));
+  const titOpts=ok.some(m=>m.id===u.id)?ok:[u,...ok];
   const opts=(sel,i)=>'<option value="">Escolha…</option>'+(i?'<option value="__g">+ Convidado (não sócio)</option>':'')+ok.map(m=>`<option value="${m.id}" ${m.id===sel?'selected':''}>${esc(m.nome)}</option>`).join('');
   dlg('Reservar quadra',`<dl class="kv"><dt>Quadra</dt><dd>${esc(c.nome)} · ${c.tipo}</dd><dt>Dia</dt><dd>${fmtD(day)}</dd><dt>Horário</dt><dd>${slot} às ${end}</dd></dl>
   <div class="seg" role="group" aria-label="Tipo de jogo"><button data-t="Simples" aria-pressed="true">Simples</button><button data-t="Duplas" aria-pressed="false">Duplas</button></div>
-  <div id="pl" style="display:flex;flex-direction:column;gap:10px">${[0,1,2,3].map(i=>`<div class="pf" data-i="${i}" ${i>1?'hidden':''}><label class="f">${i===0?'Titular (sócio)':i===1?'Adversário':'Jogador '+(i+1)}<select data-p="${i}" ${i===0?'disabled':''}>${i===0?`<option value="${u.id}" selected>${esc(u.nome)} — você</option>`:opts('',i)}</select></label>
+  <div id="pl" style="display:flex;flex-direction:column;gap:10px">${[0,1,2,3].map(i=>`<div class="pf" data-i="${i}" ${i>1?'hidden':''}><label class="f">${i===0?'Titular (sócio)':i===1?'Adversário':'Jogador '+(i+1)}<select data-p="${i}" ${i===0&&!adm?'disabled':''}>${i===0?(adm?titOpts.map(m=>`<option value="${m.id}" ${m.id===u.id?'selected':''}>${esc(m.nome)}${m.id===u.id?' — você':''}</option>`).join(''):`<option value="${u.id}" selected>${esc(u.nome)} — você</option>`):opts('',i)}</select></label>${i===0&&adm?'<p class="sub" style="margin:4px 0 0">Administração: escolha outro sócio para reservar em nome dele.</p>':''}
    ${i?`<div class="gst fg" hidden><label class="f">Nome completo do convidado<input data-gn="${i}" autocomplete="off"></label><label class="f">Telefone (opcional)<input data-gt="${i}" inputmode="tel" autocomplete="off"></label></div>`:''}</div>`).join('')}</div>
   <p class="sub" style="margin:0">Adversário e parceiros podem ser sócios (com conta ativa e adimplentes) ou convidados. O titular é sempre sócio e responde pelos convidados. Cada sócio pode ter ${S.rules.limite>1?S.rules.limite+' reservas':'uma reserva'} em aberto por dia: o próximo horário só pode ser marcado depois que o jogo terminar.</p>`,
   `<button class="btn pri" id="go">Confirmar reserva</button>`,()=>{
@@ -252,10 +300,11 @@ function bookDlg(cid,slot){
       if(new Set(ps.map(x=>x.toLowerCase())).size!==ps.length)return err('Um mesmo jogador foi escolhido duas vezes.');
       const arr=ps.slice(1).map(p=>isG(p)?{nome:p.slice(2),tel:tel[p]||''}:{socio_id:p});
       const btn=$('#go');btn.disabled=true;btn.textContent='Reservando…';
-      const {error}=await sb.rpc('criar_reserva',{p_data:day,p_quadra:cid,p_hora:slot,p_tipo:tipo,p_jogadores:arr});
+      const args={p_data:day,p_quadra:cid,p_hora:slot,p_tipo:tipo,p_jogadores:arr};if(adm&&ps[0]!==u.id)args.p_titular=ps[0];
+      const {error}=await sb.rpc('criar_reserva',args);
       if(error){btn.disabled=false;btn.textContent='Confirmar reserva';await load(true);return err(msgErr(error))}
       const ng=ps.filter(isG).length;
-      close();await load();toast(`Reserva confirmada: ${c.nome}, ${fmtD(day)} às ${slot}`+(ng?` · ${ng} convidado(s): informe a secretaria e compre o convite antes do jogo.`:'.'));
+      close();await load();toast(`Reserva confirmada${args.p_titular?' em nome de '+short(ps[0]):''}: ${c.nome}, ${fmtD(day)} às ${slot}`+(ng?` · ${ng} convidado(s): informe a secretaria e compre o convite antes do jogo.`:'.'));
     };
   });
 }
@@ -265,21 +314,21 @@ function cellDlg(cid,slot){
   if(x.k==='free'&&!isAdm())return bookDlg(cid,slot);
   if(x.bk)return cancelDlg(x.bk);
   if(x.bl)return blockInfo(x.bl);
-  dlg(`${esc(c.nome)} · ${slot}–${end}`,`<p style="margin:0">Horário livre em ${fmtD(day)}. Como administrador, você pode reservar em seu nome, criar um horário fixo semanal ou bloquear a quadra. Reservas são sempre em nome de quem está logado.</p>`,
-   `<button class="btn" id="bk">Horário fixo ou bloqueio</button><button class="btn pri" id="rs">Reservar em meu nome</button>`,()=>{
+  dlg(`${esc(c.nome)} · ${slot}–${end}`,`<p style="margin:0">Horário livre em ${fmtD(day)}. Como administrador, você pode reservar (em seu nome ou de outro sócio), criar um horário fixo semanal ou bloquear a quadra. Em Reservar, escolha o titular no campo Titular.</p>`,
+   `<button class="btn" id="bk">Horário fixo ou bloqueio</button><button class="btn pri" id="rs">Reservar</button>`,()=>{
     $('#rs').onclick=()=>bookDlg(cid,slot);$('#bk').onclick=()=>{close();admTab='blq';location.hash='admin';setTimeout(()=>prefillBlock(cid,slot),0)}});
 }
 const canCancel=bk=>isAdm()||bk.players[0]===S.me;
-const cancLimit=b=>at(b.date,mins(b.slot)-S.rules.cancAntes);
-const isLate=b=>nowT()>cancLimit(b);
+const cancLimit=b=>at(b.date,mins(b.slot));
+const isLate=()=>false;   // sem cancelamento tardio: vale até a hora do jogo
 function cancelDlg(bk){
   const c=C(bk.court),past=started(bk.date,bk.slot),open=!past&&bk.status==='ativa',can=open&&canCancel(bk);
-  dlg('Reserva',`<dl class="kv"><dt>Quadra</dt><dd>${esc(c.nome)}</dd><dt>Dia</dt><dd>${fmtD(bk.date)}, ${bk.slot}–${hm(mins(bk.slot)+DUR)}</dd><dt>Jogo</dt><dd>${bk.tipo}</dd><dt>Titular</dt><dd>${esc(full(bk.players[0]))}</dd><dt>${bk.tipo==='Duplas'?'Demais jogadores':'Adversário'}</dt><dd>${bk.players.slice(1).map(p=>esc(full(p))+(isG(p)&&bk.tel?.[p]&&isAdm()?' · tel. '+esc(bk.tel[p]):'')).join('<br>')}</dd></dl>${can&&bk.players[0]===S.me&&isLate(bk)?`<p class="msg bad" style="margin:0"><b>Cancelamento tardio:</b> faltam menos de ${S.rules.cancAntes>=60?S.rules.cancAntes/60+'h':S.rules.cancAntes+' min'} para o jogo. O horário pode ficar vago sem tempo para outra reserva, e cancelamentos nesse prazo podem gerar penalização (regra a confirmar pela administração).</p>`:can?`<p class="sub" style="margin:0">Cancele até ${fmtT(cancLimit(bk))} (${S.rules.cancAntes>=60?S.rules.cancAntes/60+'h':S.rules.cancAntes+' min'} antes do jogo).</p>`:''}${open&&!can?`<p class="msg info" style="margin:0">Somente o titular (${esc(full(bk.players[0]))}) ou a administração pode cancelar esta reserva.</p>`:''}`,
-   can?`<button class="btn dan" id="cx">${bk.players[0]===S.me&&isLate(bk)?'Cancelar mesmo assim':'Cancelar reserva'}</button>`:'',()=>{const b=$('#cx');if(b)b.onclick=async()=>{b.disabled=true;const {data,error}=await sb.rpc('cancelar_reserva',{p_id:bk.id});if(error){b.disabled=false;return err(msgErr(error))}close();await load();toast(data&&data.tardio?'Reserva cancelada. Ficou registrado como cancelamento tardio.':'Reserva cancelada — o horário voltou a ficar livre.')}});
+  dlg('Reserva',`<dl class="kv"><dt>Quadra</dt><dd>${esc(c.nome)}</dd><dt>Dia</dt><dd>${fmtD(bk.date)}, ${bk.slot}–${hm(mins(bk.slot)+DUR)}</dd><dt>Jogo</dt><dd>${bk.tipo}</dd><dt>Titular</dt><dd>${esc(full(bk.players[0]))}${bk.porAdm?' <small>(marcado pela administração)</small>':''}</dd><dt>${bk.tipo==='Duplas'?'Demais jogadores':'Adversário'}</dt><dd>${bk.players.slice(1).map(p=>esc(full(p))+(isG(p)&&bk.tel?.[p]&&isAdm()?' · tel. '+esc(bk.tel[p]):'')).join('<br>')}</dd></dl>${can?`<p class="sub" style="margin:0">Pode cancelar até a hora do jogo (${bk.slot}). Não vai jogar? Cancele o quanto antes: o horário fica livre para outro sócio.</p>`:''}${open&&!can?`<p class="msg info" style="margin:0">Somente o titular (${esc(full(bk.players[0]))}) ou a administração pode cancelar esta reserva.</p>`:''}`,
+   can?`<button class="btn dan" id="cx">Cancelar reserva</button>`:'',()=>{const b=$('#cx');if(b)b.onclick=async()=>{b.disabled=true;const {data,error}=await sb.rpc('cancelar_reserva',{p_id:bk.id});if(error){b.disabled=false;return err(msgErr(error))}close();await load();toast('Reserva cancelada — o horário voltou a ficar livre.')}});
 }
 function blockInfo(bl){
   const rec=!bl.date,fx=bl.tipo==='fixa',excF=(bl.exc||[]).filter(d=>d>=TODAY).sort();
-  const body=fx?`<dl class="kv"><dt>Descrição</dt><dd><b>${esc(bl.motivo||'–')}</b></dd><dt>Quadras</dt><dd>${bl.courts.map(x=>esc(C(x).nome)).join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd>${isAdm()&&excF.length?`<dt>Cancelado em</dt><dd>${excF.map(fmtD).join(', ')}</dd>`:''}</dl><p class="sub" style="margin:0">Horário fixo semanal: não precisa ser marcado no dia anterior nem ter check-in. Só a administração cancela uma data ou encerra o horário fixo.</p>`
+  const body=fx?`<dl class="kv"><dt>Descrição</dt><dd><b>${esc(bl.motivo||'–')}</b></dd><dt>Quadras</dt><dd>${bl.courts.map(x=>esc(C(x).nome)).join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd>${isAdm()&&excF.length?`<dt>Cancelado em</dt><dd>${excF.map(fmtD).join(', ')}</dd>`:''}</dl><p class="sub" style="margin:0">Horário fixo semanal: não precisa ser marcado no dia anterior. Só a administração cancela uma data ou encerra o horário fixo.</p>`
     :`<dl class="kv"><dt>Quadras</dt><dd>${bl.courts.join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd><dt>Motivo</dt><dd>${esc(bl.motivo||'–')}</dd></dl>`;
   dlg(esc(fx?'Horário fixo':blkLabel(bl)),body,
    isAdm()?(rec?`<button class="btn" id="one">${fx?'Cancelar só':'Liberar só'} ${fmtD(day)}</button>`:'')+`<button class="btn dan" id="del">${fx?'Encerrar horário fixo':'Remover '+(rec?'série':'bloqueio')}</button>`:'',()=>{
@@ -299,7 +348,7 @@ function loginDlg(){
       i.onclick=go;$('#pw').addEventListener('keydown',ev=>{if(ev.key==='Enter')go()})}
     const n=$('#new');if(n)n.onclick=signupDlg;
     const f=$('#fg');if(f)f.onclick=forgotDlg;
-    const o=$('#out');if(o)o.onclick=async()=>{await sb.auth.signOut();close();location.hash='agenda';await load();toast('Você saiu da sua conta.')};
+    const o=$('#out');if(o)o.onclick=async()=>{await PUSH.disable();PUSH.st=null;await sb.auth.signOut();close();location.hash='agenda';await load();toast('Você saiu da sua conta.')};
   });
 }
 function signupDlg(){
@@ -334,46 +383,52 @@ function newPassDlg(){
 
 
 /* ---------- minhas reservas ---------- */
-function ciDlg(bk){
-  const c=C(bk.court);
-  dlg('Fazer check-in',`<p style="margin:0">Confirme que você está usando este horário:</p><dl class="kv"><dt>Quadra</dt><dd>${esc(c.nome)} · ${c.tipo}</dd><dt>Dia</dt><dd>${fmtD(bk.date)}, ${bk.slot}–${hm(mins(bk.slot)+DUR)}</dd><dt>Jogadores</dt><dd>${bk.players.map(p=>esc(full(p))).join('<br>')}</dd></dl><p class="sub" style="margin:0">Prazo: até ${fmtT(ciClose(bk))}.</p>`,
-   '<button class="btn pri" id="okci">Confirmar check-in</button>',()=>{$('#okci').onclick=async()=>{const b=$('#okci');b.disabled=true;const {error}=await sb.rpc('fazer_checkin',{p_id:bk.id});if(error){b.disabled=false;return err(msgErr(error))}close();await load();const n=S.bookings.find(x=>x.id===bk.id);toast(`Check-in confirmado${n&&n.checkin?' às '+n.checkin:''}. Bom jogo!`)}});
-}
 function drawMine(){
   const u=me();
   if(!u){$('#view').innerHTML=`<div class="head"><div><h2>Minhas reservas</h2></div></div><div class="card empty">Entre com sua conta para ver suas reservas.<br><br><button class="btn pri" id="lg">Entrar</button></div>`;$('#lg').onclick=loginDlg;return}
   let h=`<div class="head"><div><h2>${u.papel==='professor'?'Minhas aulas':'Minhas reservas'}</h2><p class="sub">${esc(u.nome)} ${u.mat?'· CPF '+esc(cpfMask(u.mat))+' ':''}· <span class="tag ${u.adimp?'ok':'bad'}">${u.adimp?'Adimplente':'Inadimplente'}</span></p></div></div>`;
+  h+=pushBar();
   if(u.papel==='professor'){const mine=S.blocks.filter(b=>b.prof===u.id);
     h+=mine.length?'<div class="list">'+mine.map(b=>`<div class="it"><div class="when">${b.ini}<small>até ${b.fim}</small></div><div class="grow"><b>${b.courts.map(x=>C(x).nome).join(', ')}</b><br><span class="sub">${esc(whenTxt(b))}</span></div><span class="tag info">Aula</span></div>`).join('')+'</div>':'<div class="card empty">Nenhum horário de aula cadastrado.</div>';
-    $('#view').innerHTML=h;return}
-  h+=`<p class="sub" style="margin:-4px 0 12px">O titular confirma o uso do horário com o <b>check-in</b>: de ${S.rules.ciAntes>=60?S.rules.ciAntes/60+'h':S.rules.ciAntes+' min'} antes do início até ${S.rules.ciPrazo>=60&&S.rules.ciPrazo%60===0?S.rules.ciPrazo/60+'h':S.rules.ciPrazo+' min'} depois do término. Sem check-in e sem cancelamento antecipado, o titular fica ${S.rules.pena} dias sem poder reservar. Cancele até ${S.rules.cancAntes>=60?S.rules.cancAntes/60+'h':S.rules.cancAntes+' min'} antes do jogo; depois disso o cancelamento é tardio.</p>`;
+    $('#view').innerHTML=h;bindPush();return}
+  h+=`<p class="sub" style="margin:-4px 0 12px">Não vai jogar? Cancele até a hora do jogo: o horário fica livre para outro sócio.</p>`;
   if(isBlk(u))h+=`<div class="msg bad">${esc(blkMsg(u))}</div>`;
   const list=S.bookings.filter(b=>b.players.includes(u.id)).sort((a,b)=>(b.date+b.slot).localeCompare(a.date+a.slot));
-  const ciTag=(b,tit)=>{const st=ciState(b);
-    if(st==='ok')return `<span class="tag ok">Check-in às ${esc(b.checkin)}</span>`;
-    if(st==='miss')return `<span class="tag bad">${tit?'Sem check-in — bloqueio de '+S.rules.pena+' dias':'Titular não fez check-in'}</span>`;
-    if(!tit)return `<span class="tag mut">Check-in: com o titular (${esc(short(b.players[0]))})</span>`;
-    if(st==='open')return `<button class="btn sm pri" data-ci="${b.id}">Fazer check-in</button><span class="tag info">até ${hmT(ciClose(b))}</span>`;
-    return `<span class="tag mut">Check-in a partir de ${fmtT(ciOpen(b))}</span>`};
   h+=list.length?'<div class="list">'+list.map(b=>{const past=started(b.date,b.slot),c=C(b.court),tit=b.players[0]===u.id;
     let act;
     if(b.status!=='ativa')act='<span class="tag bad">Cancelada</span>';
-    else act=`${past?(b.checkin?'<span class="tag mut">Realizada</span>':''):'<span class="tag ok">Confirmada</span>'}${ciTag(b,tit)}${!past&&tit?`<button class="btn sm dan" data-cx="${b.id}">Cancelar</button><span class="tag ${isLate(b)?'bad':'mut'}">${isLate(b)?'cancelamento tardio':'cancelar até '+hmT(cancLimit(b))}</span>`:''}${!tit?`<span class="tag mut">Titular: ${esc(short(b.players[0]))}</span>`:''}`;
-    return `<div class="it ${ciState(b)==='open'&&tit?'cin':''}"><div class="when">${b.slot}<small>${fmtD(b.date)}</small></div><div class="grow"><b>${esc(c.nome)}</b> · ${c.tipo} · ${b.tipo}<br><span class="sub" style="margin:0">${b.players.map(p=>esc(full(p))).join(' · ')}</span>${b.motivo?`<br><span class="sub" style="margin:0;color:var(--bad)">${esc(b.motivo)}</span>`:''}</div><div class="row" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${act}</div></div>`}).join('')+'</div>':`<div class="card empty">Você ainda não tem reservas. <a href="#agenda">Ver horários livres</a></div>`;
-  $('#view').innerHTML=h;
-  $('#view').querySelectorAll('[data-ci]').forEach(x=>x.onclick=()=>ciDlg(S.bookings.find(k=>k.id===x.dataset.ci)));
-  if(ciFocus){ciFocus=false;const f=$('#view [data-ci]');if(f){f.closest('.it').scrollIntoView({block:'center'});f.focus()}else toast('Nenhuma reserva sua aguardando check-in agora.')}
+    else act=`${past?(ended(b)?'<span class="tag mut">Realizada</span>':'<span class="tag info">Em andamento</span>'):'<span class="tag ok">Confirmada</span>'}${!past&&tit?`<button class="btn sm dan" data-cx="${b.id}">Cancelar</button><span class="tag mut">cancelar até ${b.slot}</span>`:''}${!tit?`<span class="tag mut">Titular: ${esc(short(b.players[0]))}</span>`:''}${b.porAdm&&tit?'<span class="tag info">marcado pela administração</span>':''}`;
+    return `<div class="it"><div class="when">${b.slot}<small>${fmtD(b.date)}</small></div><div class="grow"><b>${esc(c.nome)}</b> · ${c.tipo} · ${b.tipo}<br><span class="sub" style="margin:0">${b.players.map(p=>esc(full(p))).join(' · ')}</span>${b.motivo?`<br><span class="sub" style="margin:0;color:var(--bad)">${esc(b.motivo)}</span>`:''}</div><div class="row" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${act}</div></div>`}).join('')+'</div>':`<div class="card empty">Você ainda não tem reservas. <a href="#agenda">Ver horários livres</a></div>`;
+  $('#view').innerHTML=h;bindPush();
   $('#view').querySelectorAll('[data-cx]').forEach(b=>b.onclick=()=>cancelDlg(S.bookings.find(x=>x.id===b.dataset.cx)));
 }
 
 /* ---------- administração ---------- */
 function drawAdmin(){
   if(!isAdm()){location.hash='agenda';return}
-  const T=[['pre','Pré-cadastro'],['blq','Bloqueios'],['res','Reservas'],['reg','Regras e grade']];
+  const T=[['pre','Pré-cadastro'],['blq','Bloqueios'],['res','Reservas'],['avs','Avisos'],['reg','Regras e grade']];
   let h=`<div class="head"><div><h2>Administração</h2><p class="sub">Pré-cadastro de sócios, situação financeira, bloqueios de quadra e regras de marcação.</p></div></div><div class="tabs" role="tablist">${T.map(([k,l])=>`<button role="tab" data-tab="${k}" aria-selected="${admTab===k}">${l}</button>`).join('')}</div><div id="ap"></div>`;
   $('#view').innerHTML=h;
   $('#view').querySelector('.tabs').onclick=e=>{const b=e.target.closest('[data-tab]');if(b){admTab=b.dataset.tab;drawAdmin()}};
-  ({pre:admPre,blq:admBlq,res:admRes,reg:admReg})[admTab]();
+  ({pre:admPre,blq:admBlq,res:admRes,avs:admAvs,reg:admReg})[admTab]();
+}
+function admAvs(){
+  const ap=$('#ap');
+  ap.innerHTML=(CFG.notificacoes?'':`<div class="msg warn" style="margin-bottom:12px"><b>Notificações ainda desligadas.</b> Depois de concluir a instalação (README → Notificações no celular), troque <b>notificacoes: false</b> por <b>true</b> no arquivo config.js. Até lá, os sócios não veem o botão de ativar.</div>`)+`<div class="grid2"><div class="card"><h3>Enviar aviso no celular</h3><p class="sub">Vai para todos os sócios que ativaram as notificações (em Minhas reservas). Use para recados do clube: torneio, quadra fechada, mudança de horário.</p>
+  <div class="fg" style="margin-top:10px;grid-template-columns:1fr"><label class="f">Título<input id="avT" maxlength="60" placeholder="Aviso do LTC"></label>
+  <label class="f">Mensagem<textarea id="avM" maxlength="240" rows="4" placeholder="Ex.: Sábado, torneio interno: quadras fechadas das 8h às 14h."></textarea></label></div>
+  <div class="err" id="ave" hidden style="margin-top:8px"></div><button class="btn pri" id="avGo" style="margin-top:12px">Enviar aviso</button></div>
+  <div class="card"><h3>Notificações automáticas</h3><ul class="sub" style="margin:8px 0 0;padding-left:18px;line-height:1.6">
+  <li><b>Você foi incluído num jogo</b> — para o parceiro, quando alguém o marca.</li>
+  <li><b>Jogo marcado para você</b> — para o titular, quando a administração reserva em nome dele.</li>
+  <li><b>Jogo cancelado</b> — para os parceiros (pelo titular) ou para todos (pela administração ou bloqueio).</li>
+  <li><b>Reservas bloqueadas / liberadas</b> — bloqueio e desbloqueio pela administração.</li></ul>
+  <p class="sub" style="margin-top:10px">Ative também no seu celular, em Minhas reservas, para conferir como chegam.</p></div></div>`;
+  $('#avGo').onclick=()=>{const t=$('#avT').value.trim(),m=$('#avM').value.trim(),e=$('#ave');
+    if(!m){e.textContent='Escreva a mensagem do aviso.';e.hidden=false;return}
+    dlg('Enviar aviso',`<p style="margin:0">Enviar para todos os sócios com notificações ativadas?</p><div class="msg info" style="margin:0"><b>${esc(t||'Aviso do LTC')}</b><br>${esc(m)}</div>`,'<button class="btn pri" id="avOk">Enviar</button>',()=>{
+      $('#avOk').onclick=async()=>{$('#avOk').disabled=true;const {data,error}=await sb.rpc('enviar_aviso',{p_titulo:t,p_texto:m});if(error)return err(msgErr(error));close();
+        if(data&&data.socios)$('#avM').value='';toast(data&&data.socios?`Aviso enviado para ${data.socios} sócio(s) com notificações ativadas.`:'Ninguém ativou as notificações ainda: o aviso não foi enviado.')}})};
 }
 function admPre(){
   const ap=$('#ap'),q=(ap.dataset.q||'');
@@ -381,8 +436,8 @@ function admPre(){
   const nA=S.members.filter(m=>m.ativa).length,nI=S.members.filter(m=>!m.adimp).length,nB=S.members.filter(isBlk).length;
   ap.innerHTML=`<div class="grid2"><div class="card"><h3>Novo pré-cadastro</h3><p class="sub">Só quem está nesta lista consegue criar conta no site.</p><div class="fg" style="margin-top:10px"><label class="f">Nome<input id="nn"></label><label class="f">CPF<input id="nm" inputmode="numeric" placeholder="000.000.000-00"></label><label class="f">E-mail<input type="email" id="ne"></label><label class="f">Perfil<select id="np"><option value="socio">Sócio</option><option value="professor">Professor</option><option value="admin">Administrador</option></select></label><label class="f">Situação<select id="ns"><option value="1">Adimplente</option><option value="0">Inadimplente</option></select></label></div><div class="err" id="pe" hidden style="margin-top:10px"></div><button class="btn pri" id="add" style="margin-top:12px">Adicionar ao pré-cadastro</button></div>
   <div class="card"><h3>Importar lista</h3><p class="sub">Cole uma linha por sócio: <b>Nome;CPF;E-mail</b></p><textarea id="csv" rows="4" style="margin-top:10px" placeholder="Maria Souza;123.456.789-09;maria.souza@email.com"></textarea><button class="btn" id="imp" style="margin-top:10px">Importar</button></div></div>
-  <div class="head" style="margin-top:18px"><div><h3>Sócios pré-cadastrados</h3><p class="sub">${S.members.length} no total · ${nA} com conta criada · ${nI} inadimplente(s) · ${nB} bloqueado(s) por falta de check-in</p></div><label class="f" style="width:240px">Buscar<input id="q" value="${esc(q)}" placeholder="nome, CPF ou e-mail"></label></div>
-  <div class="tw"><table class="t stack"><thead><tr><th>Nome</th><th>CPF</th><th>E-mail</th><th>Perfil</th><th>Conta no site</th><th>Situação financeira</th><th>Reservas</th><th></th></tr></thead><tbody>${rows.map(m=>`<tr><td><b>${esc(m.nome)}</b></td><td class="nw">${esc(cpfFmt(m.mat))}</td><td>${esc(m.email)}</td><td>${m.papel==='admin'?'Administrador':m.papel==='professor'?'Professor':'Sócio'}</td><td>${m.ativa?'<span class="tag ok">Criada</span>':'<span class="tag mut">Aguardando cadastro</span>'}</td><td><button class="btn sm" data-fl="${m.id}" aria-label="Alternar situação de ${esc(m.nome)}"><span class="tag ${m.adimp?'ok':'bad'}">${m.adimp?'Adimplente':'Inadimplente'}</span> alterar</button></td><td>${isBlk(m)?`<span class="tag bad">Bloqueado até ${fmtT(m.bloqAte)}</span> <button class="btn sm" data-ub="${m.id}">Desbloquear</button>`:(m.desbloq?.length?`<span class="tag ok">Liberado</span> <small>desbloqueado ${esc(m.desbloq[m.desbloq.length-1].quando)}</small>`:'<span class="tag ok">Liberado</span>')}</td><td>${m.id!==S.me?`<button class="btn sm dan" data-rm="${m.id}">Excluir</button>`:''}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">Ninguém encontrado.</td></tr>'}</tbody></table></div>`;
+  <div class="head" style="margin-top:18px"><div><h3>Sócios pré-cadastrados</h3><p class="sub">${S.members.length} no total · ${nA} com conta criada · ${nI} inadimplente(s) · ${nB} bloqueado(s) pela administração</p></div><label class="f" style="width:240px">Buscar<input id="q" value="${esc(q)}" placeholder="nome, CPF ou e-mail"></label></div>
+  <div class="tw"><table class="t stack"><thead><tr><th>Nome</th><th>CPF</th><th>E-mail</th><th>Perfil</th><th>Conta no site</th><th>Situação</th><th></th></tr></thead><tbody>${rows.map(m=>`<tr><td><b>${esc(m.nome)}</b></td><td class="nw">${esc(cpfFmt(m.mat))}</td><td>${esc(m.email)}</td><td>${m.papel==='admin'?'Administrador':m.papel==='professor'?'Professor':'Sócio'}</td><td>${m.ativa?'<span class="tag ok">Criada</span>':'<span class="tag mut">Aguardando cadastro</span>'}</td><td><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><button class="btn sm" data-fl="${m.id}" aria-label="Alternar situação de ${esc(m.nome)}"><span class="tag ${m.adimp?'ok':'bad'}">${m.adimp?'Adimplente':'Inadimplente'}</span> alterar</button>${isBlk(m)?`<span class="tag bad" title="${esc(m.bloqMot||'')}">Bloqueado até ${fmtT(m.bloqAte)}</span><button class="btn sm" data-ub="${m.id}">Desbloquear</button>`:m.papel==='socio'?`<button class="btn sm dan" data-bq="${m.id}">Bloquear ${S.rules.pena} dias</button>`:''}</div>${isBlk(m)&&m.bloqMot?`<small>${esc(m.bloqMot)}</small>`:''}</td><td>${m.id!==S.me?`<button class="btn sm dan" data-rm="${m.id}">Excluir</button>`:''}</td></tr>`).join('')||'<tr><td colspan="7" class="empty">Ninguém encontrado.</td></tr>'}</tbody></table></div>`;
   const q$=$('#q');q$.oninput=()=>{ap.dataset.q=q$.value;admPre();const n=$('#q');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
   const val=(nome,mat,email)=>{nome=String(nome||'').trim();mat=cpfDig(mat);email=String(email||'').trim().toLowerCase();
     if(!nome||!/^\S+@\S+\.\S+$/.test(email))return {erro:'Preencha o nome e um e-mail válido.'};if(!cpfOk(mat))return {erro:'CPF inválido. Confira os números.'};return {nome,cpf:mat,email}};
@@ -393,7 +448,8 @@ function admPre(){
     for(const l of ls){const p=l.split(/[;\t,]/),v=p.length<3?{erro:1}:val(p[0],p[1],p[2]);if(v.erro){bad++;continue}
       const {error}=await sb.from('socios').insert({...v,perfil:'socio',adimplente:true});error?bad++:ok++}
     await load();toast(`${ok} incluído(s)`+(bad?` · ${bad} ignorado(s) por duplicidade ou erro`:''))};
-  ap.querySelectorAll('[data-ub]').forEach(b=>b.onclick=()=>{const m=M(b.dataset.ub),bk=S.bookings.find(x=>x.id===m.bloqRef);dlg('Desbloquear reservas',`<p style="margin:0"><b>${esc(m.nome)}</b> está bloqueado até ${fmtT(m.bloqAte)}${bk?` por falta de check-in em ${fmtD(bk.date)}, ${esc(C(bk.court).nome)}, ${bk.slot}`:''}.</p><label class="f">Comprovação apresentada / motivo do desbloqueio<textarea id="ubm" rows="3" placeholder="Ex.: atestado médico apresentado na secretaria"></textarea></label>`,'<button class="btn pri" id="ubok">Desbloquear agora</button>',()=>{$('#ubok').onclick=async()=>{const t=$('#ubm').value.trim();if(t.length<5)return err('Descreva a comprovação apresentada.');const {error}=await sb.rpc('desbloquear_socio',{p_socio:m.id,p_motivo:t});if(error)return err(msgErr(error));close();await load();toast(m.nome+' desbloqueado — já pode reservar.')}})});
+  ap.querySelectorAll('[data-bq]').forEach(b=>b.onclick=()=>{const m=M(b.dataset.bq);dlg('Bloquear reservas',`<p style="margin:0">Bloquear <b>${esc(m.nome)}</b> por <b>${S.rules.pena} dias</b>? Durante o bloqueio, ele não faz novas reservas nem pode ser escolhido como parceiro. As reservas já feitas continuam (cancele-as na agenda, se for o caso).</p><label class="f">Motivo (aparece para o sócio)<textarea id="bqm" rows="3" maxlength="200" placeholder="Ex.: não compareceu ao horário reservado"></textarea></label>`,'<button class="btn dan" id="bqok">Bloquear</button>',()=>{$('#bqok').onclick=async()=>{const {data,error}=await sb.rpc('bloquear_socio',{p_socio:m.id,p_motivo:$('#bqm').value.trim()});if(error)return err(msgErr(error));close();await load();toast(`${m.nome} bloqueado até ${fmtT(Date.parse(data))}.`)}})});
+  ap.querySelectorAll('[data-ub]').forEach(b=>b.onclick=()=>{const m=M(b.dataset.ub);dlg('Desbloquear reservas',`<p style="margin:0"><b>${esc(m.nome)}</b> está bloqueado até ${fmtT(m.bloqAte)}${m.bloqMot?` (${esc(m.bloqMot)})`:''}.</p><label class="f">Observação (opcional)<textarea id="ubm" rows="2" placeholder="Ex.: conversou com a secretaria"></textarea></label>`,'<button class="btn pri" id="ubok">Desbloquear agora</button>',()=>{$('#ubok').onclick=async()=>{const t=$('#ubm').value.trim();const {error}=await sb.rpc('desbloquear_socio',{p_socio:m.id,p_motivo:t});if(error)return err(msgErr(error));close();await load();toast(m.nome+' desbloqueado — já pode reservar.')}})});
   ap.querySelectorAll('[data-fl]').forEach(b=>b.onclick=async()=>{const m=M(b.dataset.fl);const {error}=await sb.from('socios').update({adimplente:!m.adimp}).eq('id',m.id);if(error)return toast(msgErr(error));await load();toast(`${m.nome}: ${!m.adimp?'adimplente — reservas liberadas':'inadimplente — novas reservas bloqueadas'}.`)});
   ap.querySelectorAll('[data-rm]').forEach(b=>b.onclick=()=>{const m=M(b.dataset.rm);dlg('Excluir pré-cadastro',`<p style="margin:0">Excluir <b>${esc(m.nome)}</b> (CPF ${esc(cpfFmt(m.mat))})?${m.ativa?' A pessoa já criou a conta e perde o acesso.':''} Sócios com reservas registradas não podem ser excluídos: nesse caso, marque como inadimplente.</p>`,'<button class="btn dan" id="ok">Excluir</button>',()=>{$('#ok').onclick=async()=>{const {error}=await sb.from('socios').delete().eq('id',m.id);if(error)return err(msgErr(error));close();await load();toast('Pré-cadastro excluído.')}})});
 }
@@ -420,8 +476,8 @@ function admBlq(){
   <div class="tw"><table class="t stack"><thead><tr><th>Tipo</th><th>Quadras</th><th>Quando</th><th>Horário</th><th>Descrição / professor / motivo</th><th></th></tr></thead><tbody>${S.blocks.slice().sort((a,b)=>({fixa:0,aula:1,manut:2,clima:3}[a.tipo]-{fixa:0,aula:1,manut:2,clima:3}[b.tipo])||((a.dows||[])[0]??9)-((b.dows||[])[0]??9)||mins(a.ini)-mins(b.ini)).map(b=>{const exF=(b.exc||[]).filter(d=>d>=TODAY).sort();return `<tr><td><span class="tag ${b.tipo==='fixa'?'ok':b.tipo==='aula'?'bad':b.tipo==='clima'?'info':'mut'}">${b.tipo==='fixa'?'Horário fixo':b.tipo==='aula'?'Aula':b.tipo==='manut'?'Manutenção':'Clima'}</span></td><td>${b.courts.join(', ')}</td><td>${esc(whenTxt(b))}${exF.length?`<br><small>cancelado em ${exF.map(fmtD).join(', ')}</small>`:''}</td><td class="nw">${b.ini}–${b.fim}</td><td>${b.tipo==='fixa'?`<b>${esc(b.motivo||'–')}</b>`:esc(b.tipo==='aula'?M(b.prof)?.nome:b.motivo)}</td><td><button class="btn sm dan" data-db="${b.id}">${b.tipo==='fixa'?'Encerrar':'Remover'}</button></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Nenhum bloqueio.</td></tr>'}</tbody></table></div>`;
   let w='d';
   const setW=v=>{w=v;$('#bw').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.w===v));$('#bwd').hidden=w!=='d';$('#bwr').hidden=w!=='r'};
-  const HELP={fixa:'Horário fixo: vaga garantida toda semana, sem marcar no dia anterior e sem check-in. A descrição aparece na agenda (ex.: Quinto Set). Se as quadras têm horários diferentes, crie um horário fixo para cada quadra. Para cancelar uma data, clique no horário na agenda daquele dia.',
-    aula:'Aula fixa: bloqueia as quadras nos dias e horários do professor, sem check-in. Para liberar uma data, clique na aula na agenda daquele dia.',
+  const HELP={fixa:'Horário fixo: vaga garantida toda semana, sem marcar no dia anterior. A descrição aparece na agenda (ex.: Quinto Set). Se as quadras têm horários diferentes, crie um horário fixo para cada quadra. Para cancelar uma data, clique no horário na agenda daquele dia.',
+    aula:'Aula fixa: bloqueia as quadras nos dias e horários do professor. Para liberar uma data, clique na aula na agenda daquele dia.',
     manut:'Reservas que caírem no bloqueio são canceladas e os jogadores, avisados.',clima:'Reservas que caírem no bloqueio são canceladas e os jogadores, avisados.'};
   const syncT=()=>{const t=$('#bt').value;$('#bpw').style.display=t==='aula'?'':'none';$('#bml').textContent=t==='fixa'?'Descrição (aparece na agenda)':t==='aula'?'Observação':'Motivo';
     $('#bw').querySelector('[data-w="d"]').disabled=t==='fixa';if(t==='fixa'){setW('r');$('#bf').value=hm(mins($('#bi').value)+DUR)}
@@ -461,23 +517,20 @@ async function addBlock(b){
 }
 function admRes(){
   const ap=$('#ap'),list=S.bookings.filter(b=>b.date>=addD(TODAY,-7)).sort((a,b)=>(b.date+b.slot+b.court).localeCompare(a.date+a.slot+a.court));
-  ap.innerHTML=`<div class="tw"><table class="t stack"><thead><tr><th>Dia</th><th>Horário</th><th>Quadra</th><th>Jogo</th><th>Jogadores</th><th>Situação</th><th>Check-in</th><th></th></tr></thead><tbody>${list.map(b=>`<tr><td class="nw">${fmtD(b.date)}</td><td class="nw">${b.slot}–${hm(mins(b.slot)+DUR)}</td><td>${b.court}</td><td>${b.tipo}</td><td>${b.players.map(p=>esc(short(p))).join(', ')}</td><td>${b.status==='ativa'?(started(b.date,b.slot)?(ciState(b)==='miss'?'<span class="tag bad">Não utilizada</span>':'<span class="tag mut">Realizada</span>'):'<span class="tag ok">Confirmada</span>'):`<span class="tag bad">Cancelada${b.tardio?' · tardio':''}</span><br><small>${esc(b.motivo||'')}</small>`}</td><td>${{ok:`<span class="tag ok">Feito ${esc(b.checkin||'')}</span>`,miss:'<span class="tag bad">Não feito — penalidade aplicada</span>',open:'<span class="tag info">Aberto agora</span>',wait:'<span class="tag mut">Aguardando</span>',x:'–'}[ciState(b)]}</td><td>${b.status==='ativa'&&!started(b.date,b.slot)?`<button class="btn sm dan" data-cx="${b.id}">Cancelar</button>`:''}</td></tr>`).join('')||'<tr><td colspan="8" class="empty">Sem reservas.</td></tr>'}</tbody></table></div>`;
+  ap.innerHTML=`<div class="tw"><table class="t stack"><thead><tr><th>Dia</th><th>Horário</th><th>Quadra</th><th>Jogo</th><th>Jogadores</th><th>Situação</th><th></th></tr></thead><tbody>${list.map(b=>`<tr><td class="nw">${fmtD(b.date)}</td><td class="nw">${b.slot}–${hm(mins(b.slot)+DUR)}</td><td>${b.court}</td><td>${b.tipo}</td><td>${b.players.map(p=>esc(short(p))).join(', ')}${b.porAdm?'<br><small>marcado pela administração</small>':''}</td><td>${b.status==='ativa'?(started(b.date,b.slot)?'<span class="tag mut">Realizada</span>':'<span class="tag ok">Confirmada</span>'):`<span class="tag bad">Cancelada</span><br><small>${esc(b.motivo||'')}</small>`}</td><td>${b.status==='ativa'&&!started(b.date,b.slot)?`<button class="btn sm dan" data-cx="${b.id}">Cancelar</button>`:''}</td></tr>`).join('')||'<tr><td colspan="7" class="empty">Sem reservas.</td></tr>'}</tbody></table></div>`;
   ap.querySelectorAll('[data-cx]').forEach(x=>x.onclick=()=>cancelDlg(S.bookings.find(b=>b.id===x.dataset.cx)));
 }
 function admReg(){
   const ap=$('#ap'),ini=[];for(let x=OPEN;x<=600;x+=30)ini.push(hm(x));
-  ap.innerHTML=`<div class="grid2"><div class="card"><h3>Regras de marcação</h3><div class="fg" style="margin-top:10px"><label class="f">Agenda do dia seguinte abre às<select id="ra">${[6,7,8,9,10,12].map(h=>`<option value="${h}" ${h===S.rules.abre?'selected':''}>${pad(h)}:00</option>`).join('')}</select></label><label class="f">Reservas em aberto por sócio no mesmo dia<select id="rl">${[1,2,3].map(n=>`<option ${n===S.rules.limite?'selected':''}>${n}</option>`).join('')}</select></label><label class="f">Check-in abre (antes do início)<select id="rca">${[0,30,60,120,180].map(n=>`<option value="${n}" ${n===S.rules.ciAntes?'selected':''}>${n>=60?n/60+'h':n+' min'}</option>`).join('')}</select></label><label class="f">Prazo do check-in (após o término)<select id="rcp">${[30,60,90,120].map(n=>`<option value="${n}" ${n===S.rules.ciPrazo?'selected':''}>${n} min</option>`).join('')}</select></label><label class="f">Cancelar sem penalidade até<select id="rcn">${[30,60,120].map(n=>`<option value="${n}" ${n===S.rules.cancAntes?'selected':''}>${n>=60?n/60+'h':n+' min'} antes do jogo</option>`).join('')}</select></label><label class="f">Bloqueio por falta de check-in<select id="rpe">${[3,7,14,30].map(n=>`<option value="${n}" ${n===S.rules.pena?'selected':''}>${n} dias</option>`).join('')}</select></label></div>
-  <ul class="sub" style="padding-left:18px"><li>Funcionamento: 06:00 às 23:00. Partidas de 1h30.</li><li>Marcação para o mesmo dia e para o dia seguinte (após a abertura).</li><li>Sem reservas em sequência: com um jogo em aberto no dia, o sócio (titular ou parceiro) só marca outro horário depois que esse jogo terminar.</li><li>Horário sem reserva continua livre até acabar — pode ser reservado mesmo já em andamento.</li><li>Inadimplente não reserva e não aparece como parceiro.</li><li>Adversário e parceiros podem ser convidados (não sócios), com nome e sobrenome; o titular é sempre sócio. Convidado não conta no limite diário.</li><li>Só cria conta quem está no pré-cadastro.</li><li>A reserva é sempre em nome de quem está logado (titular).</li><li>Cancelamento: até 1h antes do jogo. Depois disso é tardio e pode gerar penalização (regra a confirmar).</li><li>O titular faz o check-in no site para confirmar o uso do horário. Sem check-in e sem cancelamento antecipado: bloqueio para novas reservas; a administração pode desbloquear antes mediante comprovação.</li></ul></div>
+  ap.innerHTML=`<div class="grid2"><div class="card"><h3>Regras de marcação</h3><div class="fg" style="margin-top:10px"><label class="f">Agenda do dia seguinte abre às<select id="ra">${[6,7,8,9,10,12].map(h=>`<option value="${h}" ${h===S.rules.abre?'selected':''}>${pad(h)}:00</option>`).join('')}</select></label><label class="f">Reservas em aberto por sócio no mesmo dia<select id="rl">${[1,2,3].map(n=>`<option ${n===S.rules.limite?'selected':''}>${n}</option>`).join('')}</select></label><label class="f">Bloqueio aplicado pela administração<select id="rpe">${[3,7,14,30].map(n=>`<option value="${n}" ${n===S.rules.pena?'selected':''}>${n} dias</option>`).join('')}</select></label></div>
+  <ul class="sub" style="padding-left:18px"><li>Funcionamento: 06:00 às 23:00. Partidas de 1h30.</li><li>Marcação para o mesmo dia e para o dia seguinte (após a abertura).</li><li>Sem reservas em sequência: com um jogo em aberto no dia, o sócio (titular ou parceiro) só marca outro horário depois que esse jogo terminar.</li><li>Horário sem reserva continua livre até acabar — pode ser reservado mesmo já em andamento.</li><li>Inadimplente não reserva e não aparece como parceiro.</li><li>Adversário e parceiros podem ser convidados (não sócios), com nome e sobrenome; o titular é sempre sócio. Convidado não conta no limite diário.</li><li>Só cria conta quem está no pré-cadastro.</li><li>A reserva é em nome de quem está logado (titular). A administração pode reservar em nome de qualquer sócio.</li><li>Cancelamento: pelo titular ou pela administração, até a hora do jogo.</li><li>Bloqueio: a administração pode bloquear um sócio pelo prazo acima (botão em Pré-cadastro) e desbloquear antes, se quiser.</li></ul></div>
   <div class="card"><h3>Grade das quadras</h3><p class="sub">Horário de referência de cada quadra. A grade se estende de 1h30 em 1h30 para antes (até 06:00) e para depois (até 23:00).</p><div class="fg" style="margin-top:10px">${S.courts.map(c=>`<label class="f">${esc(c.nome)} (${c.tipo.toLowerCase()})<select data-ini="${c.id}">${ini.map(t=>`<option ${t===c.ini?'selected':''}>${t}</option>`).join('')}</select></label>`).join('')}</div>
   <p class="sub" id="gp"></p></div></div>`;
   const prev=()=>{$('#gp').innerHTML=S.courts.map(c=>`<b>${c.id}:</b> ${slotsOf(c).join(' · ')}`).join('<br>')};prev();
   const setCfg=async(k,v,msg)=>{const {error}=await sb.from('configuracoes').update({[k]:v}).eq('id',1);if(error)return toast(msgErr(error));await load();toast(msg)};
   $('#ra').onchange=e=>setCfg('hora_liberacao',+e.target.value,'Abertura da agenda do dia seguinte: '+pad(+e.target.value)+'h.');
   $('#rl').onchange=e=>setCfg('limite_dia',+e.target.value,'Limite atualizado.');
-  $('#rca').onchange=e=>setCfg('checkin_antes_min',+e.target.value,'Abertura do check-in atualizada.');
-  $('#rcp').onchange=e=>setCfg('checkin_prazo_min',+e.target.value,'Prazo do check-in atualizado.');
-  $('#rpe').onchange=e=>setCfg('bloqueio_dias',+e.target.value,'Bloqueio atualizado.');
-  $('#rcn').onchange=e=>setCfg('cancel_antes_min',+e.target.value,'Prazo de cancelamento atualizado.');
+  $('#rpe').onchange=e=>setCfg('bloqueio_dias',+e.target.value,'Prazo do bloqueio atualizado.');
   ap.querySelectorAll('[data-ini]').forEach(s=>s.onchange=async()=>{const {error}=await sb.from('quadras').update({referencia:s.value}).eq('id',s.dataset.ini);if(error)return toast(msgErr(error));await load();toast('Grade atualizada. Reservas já feitas não são movidas.')});
 }
 
@@ -601,13 +654,13 @@ function agendaPage(P,date){
     P.col(...c);P.col(...(k==='free'?[150,165,195]:LINE),true);P.lw(0.2);P.rect(lx,fy-2.5,3.2,3.2,'B');if(k==='manut')hatch(lx,fy-2.5,3.2,3.2,[200,205,214]);if(k==='clima')hatch(lx,fy-2.5,3.2,3.2,[160,190,232]);
     P.col(...INK);P.text(t,lx+4.4,fy,7);lx+=P.w(t,7)+10});
   P.col(...MUT);P.text('Agenda sujeita a alterações por clima e manutenção. Confira sempre no sistema de reservas.',lx+4,fy,6.8);
-  P.text('Reserva de Quadras LTC',W-M,fy,6.8,true,'right');
+  P.text('Reserva de Quadras de Tênis · LTC',W-M,fy,6.8,true,'right');
 }
 let DL=true;
 async function printPdf(btn,dates){
   dates=dates||[day];if(btn)btn.disabled=true;
   try{const blob=agendaPdf(dates),url=URL.createObjectURL(blob),a=document.createElement('a');
-    a.href=url;a.download=`Agenda Quadras LTC ${dates[0]}${dates.length>1?' a '+dates[dates.length-1]:''}.pdf`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
+    a.href=url;a.download=`Agenda Quadras de Tênis LTC ${dates[0]}${dates.length>1?' a '+dates[dates.length-1]:''}.pdf`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
     toast(dates.length>1?`PDF gerado: ${dates.length} dias (${fmtD(dates[0])} a ${fmtD(dates[dates.length-1])}), uma página por dia.`:'PDF da agenda de '+fmtD(dates[0])+' gerado.')}
   catch(e){toast('Não foi possível gerar o PDF agora.')}
   finally{if(btn)btn.disabled=false}
@@ -638,7 +691,6 @@ $('#view').addEventListener('click',e=>{
   const d=e.target.closest('[data-day]');if(d){day=d.dataset.day;const o=Math.round((parse(day)-parse(TODAY))/864e5);if(o>=0&&o<WX.length){wxDay=o;drawWx()}drawAgenda();return}
   const pb=e.target.closest('#pdf');if(pb){printPdf(pb);return}
   if(e.target.closest('#ahead')){aheadDlg();return}
-  if(e.target.closest('#goci')){ciFocus=true;location.hash='minhas';return}
   const s=e.target.closest('.s[data-c]');if(s)cellDlg(s.dataset.c,s.dataset.s);
 });
 $('#view').addEventListener('change',e=>{if(e.target.id==='pick'&&e.target.value){day=e.target.value;drawAgenda()}});
@@ -649,6 +701,9 @@ async function init(){
     try{sb.channel('agenda').on('postgres_changes',{event:'*',schema:'public',table:'reservas'},loadSoon).on('postgres_changes',{event:'*',schema:'public',table:'bloqueios'},loadSoon).subscribe()}catch(e){}
   }
   await load();
+  if(sb&&PUSH.ok()){try{await navigator.serviceWorker.register('/sw.js')}catch(e){}}
+  await refreshPush();PUSH.sync();
+  sb&&sb.auth.onAuthStateChange(ev=>{if(ev==='SIGNED_IN')setTimeout(()=>{refreshPush();PUSH.sync()},800)});
   setInterval(()=>{if(!$('#dlg').innerHTML)load(true)},60000);
 }
 init();

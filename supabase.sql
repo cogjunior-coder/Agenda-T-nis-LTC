@@ -1,5 +1,5 @@
 -- =====================================================================
---  Reserva de Quadras LTC — banco de dados (Supabase)
+--  Reserva de Quadras de Tênis LTC — banco de dados (Supabase)
 --  Rode este arquivo INTEIRO uma única vez, no SQL Editor do Supabase.
 --  Ele cria as tabelas, as regras de segurança (RLS) e as funções que
 --  aplicam as regras do clube (janela de 8h, sem reservas em sequência,
@@ -114,6 +114,10 @@ create table if not exists public.reservas (
 create unique index if not exists reservas_slot_unico
   on public.reservas (data, quadra_id, hora_inicio) where status = 'ativa';
 create index if not exists reservas_data_idx on public.reservas (data);
+
+-- v3: reserva feita pela administração em nome de outro sócio; motivo do bloqueio manual
+alter table public.reservas add column if not exists criado_por uuid references public.socios(id) on delete set null;
+alter table public.socios   add column if not exists bloqueio_motivo text;
 
 create table if not exists public.reserva_jogadores (
   reserva_id       uuid not null references public.reservas(id) on delete cascade,
@@ -238,52 +242,49 @@ language sql stable security definer set search_path = public as $$
    order by s.nome
 $$;
 
--- ---------- Penalidade por falta de check-in ----------
-
+-- ---------- Penalidade automática: DESLIGADA ----------
+-- Não há mais check-in nem bloqueio automático. O bloqueio de 7 dias agora é feito
+-- pela administração (função bloquear_socio). A função continua existindo, sem efeito,
+-- para não quebrar quem ainda chama por ela.
 create or replace function public.aplicar_penalidades() returns int
-language plpgsql security definer set search_path = public as $$
-declare c public.configuracoes; r record; prazo timestamp; ate timestamptz; n int := 0;
-begin
-  select * into c from public.configuracoes where id = 1;
-  for r in
-    select * from public.reservas
-     where status = 'ativa' and checkin_em is null and not nao_utilizada
-       and data + hora_inicio + make_interval(mins => c.duracao_min + c.checkin_prazo_min) < public.agora_local()
-     for update
-  loop
-    prazo := r.data + r.hora_inicio + make_interval(mins => c.duracao_min + c.checkin_prazo_min);
-    ate := (prazo + make_interval(days => c.bloqueio_dias)) at time zone 'America/Sao_Paulo';
-    update public.reservas set nao_utilizada = true where id = r.id;
-    update public.socios set bloqueado_ate = ate, bloqueio_reserva = r.id
-     where id = r.titular_id and (bloqueado_ate is null or bloqueado_ate < ate);
-    n := n + 1;
-  end loop;
-  return n;
-end $$;
+language sql stable as $$ select 0 $$;
 
 -- ---------- Reservar ----------
 -- p_jogadores: lista com os OUTROS jogadores (1 em simples, 3 em duplas):
 --   [{"socio_id":"..."}]  ou  [{"nome":"Fulano de Tal","tel":"(51) 9..."}]
--- O titular é SEMPRE quem está logado.
-create or replace function public.criar_reserva(p_data date, p_quadra text, p_hora time, p_tipo text, p_jogadores jsonb)
+-- O titular é quem está logado. A administração pode informar p_titular para
+-- reservar em nome de qualquer sócio (ex.: quem tem dificuldade para marcar).
+drop function if exists public.criar_reserva(date, text, time, text, jsonb);
+create or replace function public.criar_reserva(p_data date, p_quadra text, p_hora time, p_tipo text, p_jogadores jsonb,
+                                                p_titular uuid default null)
 returns uuid
 language plpgsql security definer set search_path = public as $$
 declare
-  c public.configuracoes; q public.quadras; eu public.socios; s public.socios;
+  c public.configuracoes; q public.quadras; eu public.socios; tit public.socios; s public.socios; outro boolean;
   agora timestamp := public.agora_local(); hoje date := (public.agora_local())::date;
   hm int; ref int; ab int; fe int; admin boolean;
   j jsonb; pos int; ids uuid[]; nomes text[] := '{}'; nome text; nova uuid; abertas int;
 begin
-  perform public.aplicar_penalidades();
   select * into c from public.configuracoes where id = 1;
   select * into eu from public.socios where user_id = auth.uid();
   if eu.id is null then raise exception 'Entre com sua conta para reservar.'; end if;
   admin := eu.perfil = 'admin';
-  if eu.perfil = 'professor' then raise exception 'Professores usam os horários de aula definidos pela administração.'; end if;
-  if not eu.adimplente then raise exception 'Sua situação no clube está como inadimplente: as reservas ficam bloqueadas até a regularização na secretaria.'; end if;
-  if eu.bloqueado_ate is not null and eu.bloqueado_ate > now() then
-    raise exception 'Você está bloqueado para novas reservas até % por falta de check-in.',
-      to_char(eu.bloqueado_ate at time zone 'America/Sao_Paulo', 'DD/MM "às" HH24:MI');
+  -- titular: quem está logado, ou (só a administração) outro sócio
+  if p_titular is null or p_titular = eu.id then tit := eu; outro := false;
+  else
+    if not admin then raise exception 'Somente a administração reserva em nome de outro sócio.'; end if;
+    select * into tit from public.socios where id = p_titular;
+    if tit.id is null then raise exception 'Sócio não encontrado no cadastro.'; end if;
+    outro := true;
+  end if;
+  if tit.perfil = 'professor' then raise exception 'Professores usam os horários de aula definidos pela administração.'; end if;
+  if not tit.adimplente then
+    raise exception '%', case when outro then tit.nome || ' está como inadimplente: as reservas ficam bloqueadas até a regularização.'
+                              else 'Sua situação no clube está como inadimplente: as reservas ficam bloqueadas até a regularização na secretaria.' end;
+  end if;
+  if tit.bloqueado_ate is not null and tit.bloqueado_ate > now() then
+    raise exception '% bloqueado para novas reservas até %.', case when outro then tit.nome || ' está' else 'Você está' end,
+      to_char(tit.bloqueado_ate at time zone 'America/Sao_Paulo', 'DD/MM "às" HH24:MI');
   end if;
 
   select * into q from public.quadras where id = p_quadra;
@@ -324,7 +325,7 @@ begin
      or jsonb_array_length(p_jogadores) <> (case when p_tipo = 'Simples' then 1 else 3 end) then
     raise exception 'Escolha todos os jogadores.';
   end if;
-  ids := array[eu.id];
+  ids := array[tit.id];
   for j in select value from jsonb_array_elements(p_jogadores) loop
     if j ? 'socio_id' then
       if (j ->> 'socio_id')::uuid = any (ids) then raise exception 'Um mesmo jogador foi escolhido duas vezes.'; end if;
@@ -341,9 +342,13 @@ begin
   if (select count(*) from public.socios where id = any (ids)) <> array_length(ids, 1) then
     raise exception 'Jogador não encontrado no cadastro.';
   end if;
-  for s in select * from public.socios where id = any (ids) and id <> eu.id loop
-    if s.user_id is null or not s.adimplente or s.perfil = 'professor' then
+  for s in select * from public.socios where id = any (ids) and id <> tit.id loop
+    -- a administração pode incluir sócios que ainda não criaram conta
+    if (s.user_id is null and not admin) or not s.adimplente or s.perfil = 'professor' then
       raise exception '% não pode ser escolhido: precisa ter conta ativa e estar adimplente.', s.nome;
+    end if;
+    if s.bloqueado_ate is not null and s.bloqueado_ate > now() then
+      raise exception '% está bloqueado para reservas e não pode ser escolhido.', s.nome;
     end if;
   end loop;
 
@@ -359,10 +364,10 @@ begin
     end if;
   end loop;
 
-  insert into public.reservas (data, quadra_id, hora_inicio, tipo, titular_id)
-  values (p_data, p_quadra, p_hora, p_tipo, eu.id) returning id into nova;
+  insert into public.reservas (data, quadra_id, hora_inicio, tipo, titular_id, criado_por)
+  values (p_data, p_quadra, p_hora, p_tipo, tit.id, eu.id) returning id into nova;
 
-  insert into public.reserva_jogadores (reserva_id, posicao, socio_id) values (nova, 1, eu.id);
+  insert into public.reserva_jogadores (reserva_id, posicao, socio_id) values (nova, 1, tit.id);
   pos := 1;
   for j in select value from jsonb_array_elements(p_jogadores) loop
     pos := pos + 1;
@@ -393,15 +398,11 @@ begin
   end if;
   ini := r.data + r.hora_inicio;
   if public.agora_local() >= ini then raise exception 'O jogo já começou: não é mais possível cancelar.'; end if;
-  tardio := r.titular_id = eu.id and public.agora_local() > ini - make_interval(mins => c.cancel_antes_min);
+  -- pode cancelar até a hora do jogo, sem penalidade
+  tardio := false;
   update public.reservas
-     set status = 'cancelada', cancelado_em = now(), cancelado_por = eu.id, cancelamento_tardio = tardio,
-         motivo = case
-           when r.titular_id <> eu.id then 'Cancelada pela administração'
-           when tardio then 'Cancelada pelo titular com menos de ' ||
-                case when c.cancel_antes_min % 60 = 0 then (c.cancel_antes_min / 60)::text || 'h' else c.cancel_antes_min::text || ' min' end ||
-                ' de antecedência (tardio)'
-           else 'Cancelada pelo titular' end
+     set status = 'cancelada', cancelado_em = now(), cancelado_por = eu.id, cancelamento_tardio = false,
+         motivo = case when r.titular_id <> eu.id then 'Cancelada pela administração' else 'Cancelada pelo titular' end
    where id = p_id;
   return jsonb_build_object('tardio', tardio);
 end $$;
@@ -502,16 +503,34 @@ begin
 end $$;
 
 -- ---------- Desbloqueio antecipado (administração, com comprovação) ----------
+-- Bloqueio de reservas aplicado pela administração (dias definidos em Regras: padrão 7)
+create or replace function public.bloquear_socio(p_socio uuid, p_motivo text) returns timestamptz
+language plpgsql security definer set search_path = public as $$
+declare c public.configuracoes; s public.socios; ate timestamptz;
+begin
+  if not public.is_admin() then raise exception 'Apenas a administração bloqueia sócios.'; end if;
+  select * into c from public.configuracoes where id = 1;
+  select * into s from public.socios where id = p_socio;
+  if s.id is null then raise exception 'Sócio não encontrado.'; end if;
+  if s.perfil = 'admin' then raise exception 'Não é possível bloquear um administrador.'; end if;
+  ate := now() + make_interval(days => c.bloqueio_dias);
+  update public.socios
+     set bloqueado_ate = ate, bloqueio_reserva = null,
+         bloqueio_motivo = nullif(left(btrim(coalesce(p_motivo, '')), 200), '')
+   where id = p_socio;
+  return ate;
+end $$;
+
 create or replace function public.desbloquear_socio(p_socio uuid, p_motivo text) returns void
 language plpgsql security definer set search_path = public as $$
 declare s public.socios;
 begin
   if not public.is_admin() then raise exception 'Apenas a administração desbloqueia.'; end if;
-  if length(btrim(coalesce(p_motivo, ''))) < 5 then raise exception 'Descreva a comprovação apresentada.'; end if;
   select * into s from public.socios where id = p_socio;
   insert into public.desbloqueios (socio_id, reserva_id, motivo, por)
-  values (p_socio, s.bloqueio_reserva, btrim(p_motivo), (select id from public.socios where user_id = auth.uid()));
-  update public.socios set bloqueado_ate = null where id = p_socio;
+  values (p_socio, s.bloqueio_reserva, coalesce(nullif(btrim(coalesce(p_motivo, '')), ''), 'Desbloqueio pela administração'),
+          (select id from public.socios where user_id = auth.uid()));
+  update public.socios set bloqueado_ate = null, bloqueio_motivo = null where id = p_socio;
 end $$;
 
 -- ---------- Segurança (RLS) ----------

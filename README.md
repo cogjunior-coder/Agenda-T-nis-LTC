@@ -1,10 +1,10 @@
-# Reserva de Quadras — Lindóia Tênis Clube
+# Reserva de Quadras de Tênis — Lindóia Tênis Clube
 
 Site de marcação das quadras do LTC, publicado com **GitHub + Supabase + Vercel** (a mesma receita do Ranking).
 
 | Peça | Para que serve |
 |---|---|
-| **Supabase** | Banco de dados e login dos sócios. Também guarda todas as regras: janela das 8h, nada de reservas em sequência, check-in, penalidade e adimplência. |
+| **Supabase** | Banco de dados e login dos sócios. Também guarda todas as regras: janela das 8h, nada de reservas em sequência, cancelamento até a hora do jogo, bloqueio e adimplência. |
 | **GitHub** | Guarda os arquivos do site. |
 | **Vercel** | Publica o site na internet e atualiza sozinho sempre que um arquivo muda no GitHub. |
 
@@ -18,6 +18,8 @@ Site de marcação das quadras do LTC, publicado com **GitHub + Supabase + Verce
 | `supabase.sql` | Cria as tabelas e as regras no banco | Só rodar (passo 2) |
 | `logo.png` | Logo do LTC | Não |
 | `manifest.json` e pasta `icons` | Ícone e nome do atalho na tela de início do celular | Não |
+| `sw.js`, `package.json`, pasta `api` | Notificações no celular (servidor no Vercel) | Não |
+| `supabase_notificacoes.sql` | Fila e agendador das notificações | Só rodar 1 vez |
 | `README.md` | Este passo a passo | Não |
 
 Separe uns **40 minutos** para fazer tudo com calma. Siga os passos na ordem.
@@ -139,13 +141,58 @@ O site tem ícone próprio (logo do LTC no fundo branco) e abre como um aplicati
 - **iPhone (Safari):** abra o site → botão **Compartilhar** (quadrado com a seta) → **Adicionar à Tela de Início** → **Adicionar**.
 - **Android (Chrome):** abra o site → menu **⋮** → **Adicionar à tela inicial** (ou **Instalar app**).
 
+## Notificações no celular
+
+Arquivos: `sw.js` (recebe as notificações no celular), pasta `api` (funções do servidor no Vercel), `package.json` e `supabase_notificacoes.sql`.
+
+1. **Supabase → SQL Editor → New query:** cole o `supabase_notificacoes.sql` inteiro e clique em **Run**.
+   Ele liga o agendador do Supabase, que chama o site a cada minuto para enviar a fila e os lembretes.
+2. **Supabase → Project Settings → API Keys → Secret keys:** copie a chave `sb_secret_…` (ícone do olho para mostrar; se não houver, **Add new secret key**).
+3. **Vercel → projeto → Settings → Environment Variables:** crie `SUPABASE_SECRET_KEY` com essa chave → **Save**.
+   ⚠️ Essa chave é secreta: ela fica **só** no Vercel. Nunca coloque no `config.js` nem no GitHub.
+4. **GitHub → Add file → Upload files:** arraste os arquivos novos e alterados, incluindo a **pasta `api` inteira**, e clique em **Commit changes**.
+5. Se a variável foi criada depois da última publicação: **Vercel → Deployments → ⋯ → Redeploy**.
+6. **Conferir:** abra `https://agendatenis-ltc.vercel.app/api/push-key`. Deve aparecer `{"publicKey":"…"}`.
+   Se aparecer um erro, a chave do passo 3 está faltando ou errada.
+7. **Botão para os sócios:** o `config.js` já vem com `notificacoes: true`. Para esconder o botão "Ativar notificações", troque por `false` e suba o arquivo no GitHub.
+8. **No celular:** abra o site pelo ícone da tela de início, entre na conta e, em **Minhas reservas**, toque em **Ativar notificações**. Chega uma notificação de teste.
+
+O que é enviado automaticamente:
+
+| Notificação | Para quem | Quando |
+|---|---|---|
+| Você foi incluído num jogo | o parceiro | na hora em que alguém o marca |
+| Jogo marcado para você | o titular | quando a administração reserva em nome dele |
+| Jogo cancelado | os parceiros (cancelado pelo titular) ou todos (pela administração ou bloqueio) | na hora |
+| Reservas bloqueadas / liberadas | o sócio | quando a administração bloqueia ou desbloqueia |
+| Aviso do clube | todos com notificações ativadas | **Administração → Avisos** |
+
+No iPhone, as notificações só funcionam com o site aberto pelo **ícone da tela de início** (iOS 16.4 ou mais novo).
+
+## Atualização de dezembro/2026 — tudo de uma vez
+
+Inclui: fim do check-in e da penalidade automática, cancelamento até a hora do jogo, **Bloquear 7 dias** pela administração, reserva em nome de outro sócio, o novo nome **Reserva de Quadras de Tênis** e as **notificações no celular**.
+
+1. **Supabase → SQL Editor → New query:** cole o `supabase.sql` novo inteiro → **Run**. Ele altera regras e acrescenta duas colunas; nada é apagado.
+2. **Supabase → SQL Editor → New query:** cole o `supabase_notificacoes.sql` inteiro → **Run**. Ele liga o agendador que envia as notificações a cada minuto.
+3. **Supabase → Project Settings → API Keys → Secret keys:** copie a chave `sb_secret_…` (ícone do olho para mostrar; se não houver, **Add new secret key**).
+4. **Vercel → projeto → Settings → Environment Variables:** em *Key* escreva `SUPABASE_SECRET_KEY`, em *Value* cole a chave → **Save**.
+   ⚠️ Essa chave fica **só** no Vercel. Nunca no `config.js` nem no GitHub.
+5. **GitHub → Add file → Upload files:** arraste `index.html`, `app.js`, `config.js`, `sw.js`, `manifest.json`, `package.json`, `supabase.sql`, `supabase_notificacoes.sql`, `README.md` e a **pasta `api` inteira** (arraste a pasta) → **Commit changes**. A Vercel publica sozinha em cerca de 1 minuto.
+6. **Conferir:** abra `https://agendatenis-ltc.vercel.app/api/push-key`. Deve aparecer `{"publicKey":"…"}`.
+   Apareceu um erro? **Vercel → Deployments → ⋯ → Redeploy** e confira de novo. Se continuar, a chave do passo 4 está faltando ou errada.
+7. Abra o site e recarregue com **Ctrl+F5**. O topo agora diz **Reserva de Quadras de Tênis**.
+8. **Teste no seu celular:** abra o site pelo **ícone da tela de início**, entre na conta e, em **Minhas reservas**, toque em **Ativar notificações**. Chega uma notificação de teste. Depois, em **Administração → Avisos**, envie um aviso para você mesmo.
+
+> Se as notificações derem problema, o resto do site continua funcionando. Para esconder o botão dos sócios enquanto resolve, troque `notificacoes: true` por `false` no `config.js` e suba de novo.
+
 ## Como atualizar o site no futuro
 
 1. No GitHub, abra o repositório → clique no arquivo → ícone do **lápis** (✏️) para editar, ou **Add file → Upload files** para trocar o arquivo inteiro.
 2. Clique em **Commit changes**.
 3. A Vercel publica a nova versão sozinha em ~30 segundos.
 
-Para mudar uma **regra numérica** (horário de liberação, prazo de check-in, dias de bloqueio, antecedência do cancelamento), não precisa mexer em arquivo nenhum: use **Administração → Regras e grade**, direto no site.
+Para mudar uma **regra numérica** (horário de liberação, reservas por dia, dias do bloqueio), não precisa mexer em arquivo nenhum: use **Administração → Regras e grade**, direto no site.
 
 ## Situações do dia a dia
 
@@ -154,9 +201,11 @@ Para mudar uma **regra numérica** (horário de liberação, prazo de check-in, 
 | **Sócio esqueceu a senha** | No Supabase: **Authentication → Users**, ache o e-mail → **⋯ → Delete user**. O pré-cadastro e as reservas dele **continuam**. Depois ele faz **Criar conta** de novo com o mesmo CPF e o mesmo e-mail. |
 | **Sócio mudou de e-mail** | No Supabase, **Table Editor → socios**, corrija o e-mail na linha dele; depois apague o usuário em **Authentication → Users** e ele cria a conta de novo com o e-mail novo. |
 | **Sócio ficou adimplente** | **Administração → Pré-cadastro** → botão da situação financeira. |
-| **Sócio bloqueado por falta de check-in** apresentou comprovação | **Administração → Pré-cadastro → Desbloquear**, e escreva o motivo. |
-| **Horário fixo (grupos e vagas garantidas)** | **Administração → Bloqueios** → tipo **Horário fixo de sócios**: escolha as quadras, o horário, os dias da semana e escreva a **descrição** que aparece na agenda (ex.: *Quinto Set*). Pode deixar sem data de término. Se cada quadra tem um horário diferente, crie um horário fixo para cada quadra. Não precisa marcar nem fazer check-in. |
-| **Aulas dos professores** | **Administração → Bloqueios** → tipo **Aula fixa (professor)**, com os dias da semana. Também sem check-in. |
+| **Bloquear um sócio por 7 dias** | **Administração → Pré-cadastro** → na linha dele, **Bloquear 7 dias** (ao lado da situação) e escreva o motivo, que aparece para o sócio. O prazo muda em **Regras e grade**. |
+| **Desbloquear antes do prazo** | **Administração → Pré-cadastro → Desbloquear**. |
+| **Marcar o jogo para outro sócio** | Na **Agenda**, clique no horário livre → **Reservar** e escolha o sócio no campo **Titular**. Vale também para quem ainda não criou conta. |
+| **Horário fixo (grupos e vagas garantidas)** | **Administração → Bloqueios** → tipo **Horário fixo de sócios**: escolha as quadras, o horário, os dias da semana e escreva a **descrição** que aparece na agenda (ex.: *Quinto Set*). Pode deixar sem data de término. Se cada quadra tem um horário diferente, crie um horário fixo para cada quadra. Não precisa marcar no dia anterior. |
+| **Aulas dos professores** | **Administração → Bloqueios** → tipo **Aula fixa (professor)**, com os dias da semana. |
 | **Cancelar um horário fixo ou aula só num dia** | Na agenda, vá até o dia (campo *Outra data*), clique no horário e use **Cancelar só …** / **Liberar só …**. O horário fica livre para reservas naquele dia. |
 | **Encerrar um horário fixo** | **Administração → Bloqueios → Encerrar**, ou clique nele na agenda → **Encerrar horário fixo**. |
 | **Agenda do fim de semana para a portaria** | Na sexta, em **Agenda → Imprimir fim de semana / antecipado**: sai um PDF com sábado e domingo (uma página por dia). Para feriados, use **Outro período**. Reservas feitas depois da impressão não aparecem no papel; cada página sai com esse aviso. |
