@@ -11,7 +11,7 @@
 
 create table if not exists public.configuracoes (
   id                 int primary key default 1 check (id = 1),
-  hora_liberacao     int  not null default 8,    -- agenda de amanhã abre às 8h
+  hora_liberacao     int  not null default 8,    -- cada dia abre às 8h do dia anterior (sáb, dom e seg: na sexta)
   limite_dia         int  not null default 1,    -- reservas em aberto por sócio no mesmo dia
   checkin_antes_min  int  not null default 120,  -- check-in abre 2h antes do início
   checkin_prazo_min  int  not null default 60,   -- e fecha 1h depois do fim
@@ -169,6 +169,12 @@ create table if not exists public.desbloqueios (
 
 -- ---------- Funções auxiliares ----------
 
+-- Dia em que a agenda de uma data abre: o dia anterior; sábado, domingo e segunda abrem juntos na sexta.
+create or replace function public.data_liberacao(p_data date) returns date
+language sql immutable as $$
+  select p_data - case extract(isodow from p_data)::int when 6 then 1 when 7 then 2 when 1 then 3 else 1 end
+$$;
+
 create or replace function public.agora_local() returns timestamp
 language sql stable as $$ select (now() at time zone 'America/Sao_Paulo') $$;
 
@@ -301,14 +307,16 @@ begin
     raise exception 'Esse horário já terminou.';
   end if;
 
-  -- janela de marcação: hoje, ou amanhã a partir das 8h (o admin pode marcar outras datas)
+  -- janela de marcação: hoje; os outros dias abrem às 8h do dia anterior,
+  -- e sábado, domingo e segunda abrem juntos na sexta (o admin pode marcar outras datas)
   if not admin then
     if p_data = hoje then null;
-    elsif p_data = hoje + 1 then
+    elsif p_data > hoje and public.data_liberacao(p_data) < hoje then null;
+    elsif p_data > hoje and public.data_liberacao(p_data) = hoje then
       if extract(hour from agora) < c.hora_liberacao then
-        raise exception 'A agenda de amanhã abre hoje às %h.', c.hora_liberacao;
+        raise exception 'A agenda de % abre hoje às %h.', to_char(p_data,'DD/MM'), c.hora_liberacao;
       end if;
-    else raise exception 'Só é possível reservar para hoje e para amanhã.';
+    else raise exception 'A agenda deste dia ainda não abriu. Cada dia abre às %h do dia anterior; sábado, domingo e segunda abrem na sexta.', c.hora_liberacao;
     end if;
   end if;
 

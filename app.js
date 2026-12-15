@@ -150,7 +150,10 @@ const firstOf=c=>{let x=mins(c.ini);while(x-DUR>=OPEN)x-=DUR;return x};
 const slotsOf=c=>{const o=[];for(let x=firstOf(c);x+DUR<=CLOSE;x+=DUR)o.push(hm(x));return o};
 const nowMin=()=>{const n=nowD();return n.getHours()*60+n.getMinutes()};
 const started=(date,slot)=>date<TODAY||(date===TODAY&&mins(slot)<=nowMin());
-const windowOpen=date=>date===TODAY||(date===TOM&&nowMin()>=S.rules.abre*60);
+/* Abertura da agenda: cada dia abre às 8h do dia anterior; sábado, domingo e segunda abrem juntos na sexta às 8h. */
+const opener=d=>{const w=parse(d).getDay();return addD(d,w===0?-2:w===1?-3:-1)};
+const windowOpen=date=>date===TODAY||(date>TODAY&&(opener(date)<TODAY||(opener(date)===TODAY&&nowMin()>=S.rules.abre*60)));
+const upcoming=()=>[1,2,3].map(i=>addD(TODAY,i)).filter(d=>opener(d)<=TODAY);
 const covers=(b,date)=>!(b.exc||[]).includes(date)&&(b.date?b.date===date:(b.dows.includes(parse(date).getDay())&&(!b.de||date>=b.de)&&(!b.ate||date<=b.ate)));
 const blockAt=(date,court,a,z)=>S.blocks.find(b=>b.courts.includes(court)&&covers(b,date)&&mins(b.ini)<z&&mins(b.fim)>a);
 const bookingAt=(date,court,slot)=>S.bookings.find(b=>b.status==='ativa'&&b.date===date&&b.court===court&&b.slot===slot);
@@ -233,16 +236,18 @@ function eligibility(){
   return '';
 }
 function drawAgenda(){
+  if(!isAdm()&&day!==TODAY&&!upcoming().includes(day))day=TODAY;
   const u=me(),el=eligibility(),off=Math.round((parse(day)-parse(TODAY))/864e5);
-  const tomClosed=!windowOpen(TOM);
-  let h=`<div class="head"><div><h2>Agenda das quadras</h2><p class="sub">Partidas de 1h30. Marque para hoje ou para amanhã — a agenda de amanhã abre às ${pad(S.rules.abre)}h de hoje.</p></div>
-  <div class="seg" role="group" aria-label="Dia"><button data-day="${TODAY}" aria-pressed="${day===TODAY}">Hoje<small>${fmtD(TODAY)}</small></button><button data-day="${TOM}" aria-pressed="${day===TOM}">Amanhã ${tomClosed?ICON.lock:''}<small>${fmtD(TOM)}</small></button></div>
+  const ups=upcoming(),dayClosed=day!==TODAY&&!windowOpen(day);
+  const tab=d=>{const lk=windowOpen(d)?'':ICON.lock,lab=d===TOM?'Amanhã':DOWL[parse(d).getDay()].slice(0,3);return `<button data-day="${d}" aria-pressed="${day===d}">${lab} ${lk}<small>${d===TOM?fmtD(d):fmtD(d).slice(4)}</small></button>`};
+  let h=`<div class="head"><div><h2>Agenda das quadras</h2><p class="sub">Partidas de 1h30. Cada dia abre às ${pad(S.rules.abre)}h do dia anterior. Na sexta, às ${pad(S.rules.abre)}h, abrem sábado, domingo e segunda.</p></div>
+  <div class="seg${ups.length>1?' many':''}" role="group" aria-label="Dia"><button data-day="${TODAY}" aria-pressed="${day===TODAY}">Hoje<small>${fmtD(TODAY)}</small></button>${ups.map(tab).join('')}</div>
   ${isAdm()?`<label class="f" style="width:170px">Outra data (adm.)<input type="date" id="pick" value="${day}"></label>`:''}
   ${DL?`<button class="btn" id="pdf"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/></svg>Imprimir agenda (PDF)</button>`:''}${DL&&isAdm()?`<button class="btn" id="ahead">Imprimir fim de semana / antecipado</button>`:''}</div>`;
   if(S.erro==='config')h+=`<div class="msg bad">O site ainda não está ligado ao banco de dados: preencha o arquivo <b>config.js</b> com a URL e a chave do Supabase.</div>`;
   else if(S.erro)h+=`<div class="msg bad">${esc(S.erro)}</div>`;
   if(el)h+=`<div class="msg ${u&&(!u.adimp||isBlk(u))?'bad':'info'}">${esc(el)}</div>`;
-  else if(day===TOM&&tomClosed&&!isAdm())h+=`<div class="msg warn">${ICON.lock} A marcação para ${fmtD(TOM)} abre hoje às ${pad(S.rules.abre)}h.</div>`;
+  else if(dayClosed&&!isAdm()&&day>TODAY)h+=`<div class="msg warn">${ICON.lock} A marcação para ${fmtD(day)} abre ${opener(day)===TODAY?'hoje':DOWL[parse(opener(day)).getDay()].toLowerCase()} às ${pad(S.rules.abre)}h.</div>`;
   else if(u&&u.papel!=='professor'&&countDay(u.id,day)>=S.rules.limite){const ob=openOn(u.id,day).sort((a,b)=>mins(b.slot)-mins(a.slot))[0],fim=ob.fim||hm(mins(ob.slot)+DUR);h+=`<div class="msg info">Você tem ${ob.fixa?'o seu horário fixo':'uma reserva em aberto'} em ${fmtD(day)}: ${esc(C(ob.court).nome)}, ${ob.slot}–${fim}. Novo horário neste dia só quando esse jogo terminar, a partir das ${fim} — não é permitido marcar horários em sequência com antecedência.</div>`}
   let g='<div class="ag" id="ag"><div class="ch" style="grid-column:1"></div>';
   S.courts.forEach((c,i)=>{g+=`<div class="ch" style="grid-column:${i+2}"><b>${esc(c.nome)}</b><span>${c.tipo==='Coberta'?ICON.roof:ICON.sun}${c.tipo}</span></div><div class="cb" style="grid-column:${i+2}"></div>`});
@@ -260,7 +265,7 @@ function drawAgenda(){
       else if(x.bk){nm=x.bk.players.map(x.bk.tipo==='Duplas'?first:short).join(x.bk.tipo==='Duplas'?', ':' × ');st=x.k==='mine'?'Sua reserva':x.bk.tipo}
       else if(x.k==='free'){nm='';st=started(day,s)?'Livre agora · reservar':'Livre · reservar'}
       else if(x.k==='past'){st='Encerrado'}
-      else if(x.k==='closed'){st=day===TOM?'Abre às '+pad(S.rules.abre)+'h':'Fora da janela'}
+      else if(x.k==='closed'){st=day>TODAY&&opener(day)===TODAY?'Abre às '+pad(S.rules.abre)+'h':'Fora da janela'}
       if(x.past)cls+=' past';
       const act=isAdm()||(x.k==='free'&&!el)||(x.k==='mine'&&!x.past);
       const lbl=`${c.nome}, ${s} às ${end}: ${nm||st}`;
@@ -529,13 +534,13 @@ function admRes(){
 }
 function admReg(){
   const ap=$('#ap'),ini=[];for(let x=OPEN;x<=600;x+=30)ini.push(hm(x));
-  ap.innerHTML=`<div class="grid2"><div class="card"><h3>Regras de marcação</h3><div class="fg" style="margin-top:10px"><label class="f">Agenda do dia seguinte abre às<select id="ra">${[6,7,8,9,10,12].map(h=>`<option value="${h}" ${h===S.rules.abre?'selected':''}>${pad(h)}:00</option>`).join('')}</select></label><label class="f">Reservas em aberto por sócio no mesmo dia<select id="rl">${[1,2,3].map(n=>`<option ${n===S.rules.limite?'selected':''}>${n}</option>`).join('')}</select></label><label class="f">Bloqueio aplicado pela administração<select id="rpe">${[3,7,14,30].map(n=>`<option value="${n}" ${n===S.rules.pena?'selected':''}>${n} dias</option>`).join('')}</select></label></div>
-  <ul class="sub" style="padding-left:18px"><li>Funcionamento: 06:00 às 23:00. Partidas de 1h30.</li><li>Marcação para o mesmo dia e para o dia seguinte (após a abertura).</li><li>Sem reservas em sequência: com um jogo em aberto no dia, o sócio (titular ou parceiro) só marca outro horário depois que esse jogo terminar.</li><li>Horário sem reserva continua livre até acabar — pode ser reservado mesmo já em andamento.</li><li>Inadimplente não reserva e não aparece como parceiro.</li><li>Adversário e parceiros podem ser convidados (não sócios), com nome e sobrenome; o titular é sempre sócio. Convidado não conta no limite diário.</li><li>Só cria conta quem está no pré-cadastro.</li><li>A reserva é em nome de quem está logado (titular). A administração pode reservar em nome de qualquer sócio.</li><li>Cancelamento: pelo titular ou pela administração, até a hora do jogo.</li><li>Bloqueio: a administração pode bloquear um sócio pelo prazo acima (botão em Pré-cadastro) e desbloquear antes, se quiser.</li></ul></div>
+  ap.innerHTML=`<div class="grid2"><div class="card"><h3>Regras de marcação</h3><div class="fg" style="margin-top:10px"><label class="f">Abertura da agenda<select id="ra">${[6,7,8,9,10,12].map(h=>`<option value="${h}" ${h===S.rules.abre?'selected':''}>${pad(h)}:00</option>`).join('')}</select></label><label class="f">Reservas em aberto por sócio no mesmo dia<select id="rl">${[1,2,3].map(n=>`<option ${n===S.rules.limite?'selected':''}>${n}</option>`).join('')}</select></label><label class="f">Bloqueio aplicado pela administração<select id="rpe">${[3,7,14,30].map(n=>`<option value="${n}" ${n===S.rules.pena?'selected':''}>${n} dias</option>`).join('')}</select></label></div>
+  <ul class="sub" style="padding-left:18px"><li>Funcionamento: 06:00 às 23:00. Partidas de 1h30.</li><li>Marcação para o mesmo dia e para o dia seguinte, após a abertura. Na sexta, abrem juntos sábado, domingo e segunda.</li><li>Sem reservas em sequência: com um jogo em aberto no dia, o sócio (titular ou parceiro) só marca outro horário depois que esse jogo terminar.</li><li>Horário sem reserva continua livre até acabar — pode ser reservado mesmo já em andamento.</li><li>Inadimplente não reserva e não aparece como parceiro.</li><li>Adversário e parceiros podem ser convidados (não sócios), com nome e sobrenome; o titular é sempre sócio. Convidado não conta no limite diário.</li><li>Só cria conta quem está no pré-cadastro.</li><li>A reserva é em nome de quem está logado (titular). A administração pode reservar em nome de qualquer sócio.</li><li>Cancelamento: pelo titular ou pela administração, até a hora do jogo.</li><li>Bloqueio: a administração pode bloquear um sócio pelo prazo acima (botão em Pré-cadastro) e desbloquear antes, se quiser.</li></ul></div>
   <div class="card"><h3>Grade das quadras</h3><p class="sub">Horário de referência de cada quadra. A grade se estende de 1h30 em 1h30 para antes (até 06:00) e para depois (até 23:00).</p><div class="fg" style="margin-top:10px">${S.courts.map(c=>`<label class="f">${esc(c.nome)} (${c.tipo.toLowerCase()})<select data-ini="${c.id}">${ini.map(t=>`<option ${t===c.ini?'selected':''}>${t}</option>`).join('')}</select></label>`).join('')}</div>
   <p class="sub" id="gp"></p></div></div>`;
   const prev=()=>{$('#gp').innerHTML=S.courts.map(c=>`<b>${c.id}:</b> ${slotsOf(c).join(' · ')}`).join('<br>')};prev();
   const setCfg=async(k,v,msg)=>{const {error}=await sb.from('configuracoes').update({[k]:v}).eq('id',1);if(error)return toast(msgErr(error));await load();toast(msg)};
-  $('#ra').onchange=e=>setCfg('hora_liberacao',+e.target.value,'Abertura da agenda do dia seguinte: '+pad(+e.target.value)+'h.');
+  $('#ra').onchange=e=>setCfg('hora_liberacao',+e.target.value,'Abertura da agenda: '+pad(+e.target.value)+'h do dia anterior (sáb, dom e seg: sexta).');
   $('#rl').onchange=e=>setCfg('limite_dia',+e.target.value,'Limite atualizado.');
   $('#rpe').onchange=e=>setCfg('bloqueio_dias',+e.target.value,'Prazo do bloqueio atualizado.');
   ap.querySelectorAll('[data-ini]').forEach(s=>s.onchange=async()=>{const {error}=await sb.from('quadras').update({referencia:s.value}).eq('id',s.dataset.ini);if(error)return toast(msgErr(error));await load();toast('Grade atualizada. Reservas já feitas não são movidas.')});
@@ -678,7 +683,7 @@ function aheadDlg(){
   dlg('Imprimir agenda antecipada',`<p style="margin:0">Gera um PDF com <b>uma página por dia</b>, para deixar com a portaria. Saem os horários fixos, as aulas, os bloqueios e as reservas já feitas até agora.</p>
   <div class="seg" role="group" id="ahw" style="margin-top:4px"><button data-a="fds" aria-pressed="true">Sábado e domingo (${fmtD(sat)} e ${fmtD(sun)})</button><button data-a="per" aria-pressed="false">Outro período</button></div>
   <div class="fg" id="ahp" style="display:none"><label class="f">De<input type="date" id="ahd" value="${addD(TODAY,1)}"></label><label class="f">Até<input type="date" id="aha" value="${addD(TODAY,3)}"></label></div>
-  <p class="msg warn" style="margin:0">As reservas de sábado abrem na sexta às ${pad(S.rules.abre)}h e as de domingo, no sábado às ${pad(S.rules.abre)}h. O que for marcado depois da impressão <b>não aparece no papel</b>: a portaria deve conferir o site. Cada página sai com o aviso "impresso antecipadamente".</p>`,
+  <p class="msg warn" style="margin:0">As reservas de sábado, domingo e segunda abrem juntas na sexta às ${pad(S.rules.abre)}h. O que for marcado depois da impressão <b>não aparece no papel</b>: a portaria deve conferir o site. Cada página sai com o aviso "impresso antecipadamente".</p>`,
   '<button class="btn pri" id="ahgo">Gerar PDF</button>',()=>{let m='fds';
     $('#ahw').onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;m=b.dataset.a;$('#ahw').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#ahp').style.display=m==='per'?'':'none'};
     $('#ahgo').onclick=()=>{let ds;if(m==='fds')ds=[sat,sun];else{const a=$('#ahd').value,z=$('#aha').value;if(!a||!z||z<a)return err('Informe o período (a data final depois da inicial).');ds=[];for(let d=a;d<=z&&ds.length<14;d=addD(d,1))ds.push(d);if(addD(a,13)<z)return err('No máximo 14 dias por PDF.')}
