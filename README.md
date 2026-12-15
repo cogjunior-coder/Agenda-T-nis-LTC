@@ -129,7 +129,7 @@ No Supabase: **Authentication → URL Configuration** → em **Site URL**, cole 
 - [ ] Criar conta com um CPF que não está no pré-cadastro → aparece o aviso de "CPF e e-mail não conferem".
 - [ ] Um sócio de teste reserva um horário; tentar um segundo horário no mesmo dia → é recusado.
 - [ ] A agenda de amanhã só libera a partir das 8h. Na sexta, às 8h, liberam sábado, domingo e segunda.
-- [ ] O botão **Imprimir agenda (PDF)** baixa o PDF em A4 paisagem.
+- [ ] O botão **Imprimir agenda (PDF)** baixa o PDF em A4 paisagem (os botões de impressão só aparecem para administradores).
 - [ ] O quadro **Tempo em Porto Alegre** mostra os 7 dias.
 - [ ] Abrir o site em dois celulares: uma reserva feita num aparece no outro em segundos.
 
@@ -197,6 +197,7 @@ Para aplicar: **GitHub → Add file → Upload files**, arraste o `app.js`, o `R
 
 - Cada dia continua abrindo às **8h do dia anterior** (segunda abre terça, terça abre quarta…).
 - **Na sexta, às 8h, abrem juntos sábado, domingo e segunda.** A agenda passa a mostrar uma aba para cada dia aberto (ex.: Hoje · Amanhã · Dom · Seg).
+- Os botões **Imprimir agenda (PDF)** e **Imprimir fim de semana / antecipado** aparecem só para administradores.
 
 Para aplicar:
 1. **Supabase → SQL Editor → New query:** cole o `supabase.sql` inteiro → **Run**. Nada é apagado; só a regra de abertura muda.

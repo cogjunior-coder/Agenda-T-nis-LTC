@@ -243,7 +243,7 @@ function drawAgenda(){
   let h=`<div class="head"><div><h2>Agenda das quadras</h2><p class="sub">Partidas de 1h30. Cada dia abre às ${pad(S.rules.abre)}h do dia anterior. Na sexta, às ${pad(S.rules.abre)}h, abrem sábado, domingo e segunda.</p></div>
   <div class="seg${ups.length>1?' many':''}" role="group" aria-label="Dia"><button data-day="${TODAY}" aria-pressed="${day===TODAY}">Hoje<small>${fmtD(TODAY)}</small></button>${ups.map(tab).join('')}</div>
   ${isAdm()?`<label class="f" style="width:170px">Outra data (adm.)<input type="date" id="pick" value="${day}"></label>`:''}
-  ${DL?`<button class="btn" id="pdf"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/></svg>Imprimir agenda (PDF)</button>`:''}${DL&&isAdm()?`<button class="btn" id="ahead">Imprimir fim de semana / antecipado</button>`:''}</div>`;
+  ${DL&&isAdm()?`<button class="btn" id="pdf"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/></svg>Imprimir agenda (PDF)</button>`:''}${DL&&isAdm()?`<button class="btn" id="ahead">Imprimir fim de semana / antecipado</button>`:''}</div>`;
   if(S.erro==='config')h+=`<div class="msg bad">O site ainda não está ligado ao banco de dados: preencha o arquivo <b>config.js</b> com a URL e a chave do Supabase.</div>`;
   else if(S.erro)h+=`<div class="msg bad">${esc(S.erro)}</div>`;
   if(el)h+=`<div class="msg ${u&&(!u.adimp||isBlk(u))?'bad':'info'}">${esc(el)}</div>`;
@@ -701,7 +701,7 @@ function render(){
 window.addEventListener('hashchange',render);
 $('#view').addEventListener('click',e=>{
   const d=e.target.closest('[data-day]');if(d){day=d.dataset.day;const o=Math.round((parse(day)-parse(TODAY))/864e5);if(o>=0&&o<WX.length){wxDay=o;drawWx()}drawAgenda();return}
-  const pb=e.target.closest('#pdf');if(pb){printPdf(pb);return}
+  const pb=e.target.closest('#pdf');if(pb){if(isAdm())printPdf(pb);return}
   if(e.target.closest('#ahead')){aheadDlg();return}
   const s=e.target.closest('.s[data-c]');if(s)cellDlg(s.dataset.c,s.dataset.s);
 });
