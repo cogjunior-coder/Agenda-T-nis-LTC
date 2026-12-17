@@ -188,7 +188,7 @@ Inclui: fim do check-in e da penalidade automática, cancelamento até a hora do
 
 ### Ajustes de 11/12/2026 (depois da atualização acima)
 
-- **Minhas reservas** mostra só os jogos em aberto: o jogo some quando termina; o cancelado some 24 h depois do horário marcado. O histórico continua em **Administração → Reservas**.
+- **Minhas reservas** mostra só os jogos em aberto: o jogo some quando termina; o cancelado some 24 h depois do horário marcado. O histórico completo fica no Supabase (Table Editor → reservas).
 - **Hora do site:** a tela segue a hora oficial do servidor, no fuso de Porto Alegre, mesmo com o celular atrasado, adiantado ou em outro fuso (arquivo `api/hora.js`).
 
 Para aplicar: **GitHub → Add file → Upload files**, arraste o `app.js`, o `README.md` e a **pasta `api` inteira** → **Commit changes**. Conferir: `https://agendatenis-ltc.vercel.app/api/hora` mostra `{"agora":…}`.
@@ -222,6 +222,15 @@ Para aplicar: **GitHub → Add file → Upload files**, arraste `app.js` e `READ
 - O site confere o CPF e avisa se o CPF ou o e-mail já pertencem a outro sócio.
 - Se o sócio **já criou a conta**, o CPF e o e-mail ficam travados, porque o e-mail é o login dele. O resto pode ser alterado.
 - O administrador não consegue mudar o próprio perfil, para não perder o acesso por engano.
+
+Para aplicar: **GitHub → Add file → Upload files**, arraste `app.js` e `README.md` → **Commit changes**. Não precisa rodar nada no Supabase. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
+
+### Ajuste de 17/12/2026 — aba Reservas só com as reservas de hoje em diante
+
+- **Administração → Reservas** passa a mostrar só as reservas de **hoje em diante**, em ordem de data e horário.
+- **Jogo realizado** sai da lista no dia seguinte ao jogo.
+- **Reserva cancelada** sai da lista no dia seguinte ao cancelamento.
+- Nada é apagado do banco: o histórico completo continua no Supabase, em **Table Editor → reservas**, caso precise consultar algo antigo.
 
 Para aplicar: **GitHub → Add file → Upload files**, arraste `app.js` e `README.md` → **Commit changes**. Não precisa rodar nada no Supabase. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
 
