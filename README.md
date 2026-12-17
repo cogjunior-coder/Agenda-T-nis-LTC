@@ -216,6 +216,15 @@ Para aplicar:
 
 Para aplicar: **GitHub → Add file → Upload files**, arraste `app.js` e `README.md` → **Commit changes**. Não precisa rodar nada no Supabase. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
 
+### Ajuste de 17/12/2026 — editar o cadastro de um sócio
+
+- Em **Administração → Pré-cadastro**, cada linha tem o botão **Editar**, ao lado de **Excluir**. Ele abre o cadastro para corrigir **nome, CPF, e-mail, perfil e situação**, sem precisar excluir e cadastrar de novo.
+- O site confere o CPF e avisa se o CPF ou o e-mail já pertencem a outro sócio.
+- Se o sócio **já criou a conta**, o CPF e o e-mail ficam travados, porque o e-mail é o login dele. O resto pode ser alterado.
+- O administrador não consegue mudar o próprio perfil, para não perder o acesso por engano.
+
+Para aplicar: **GitHub → Add file → Upload files**, arraste `app.js` e `README.md` → **Commit changes**. Não precisa rodar nada no Supabase. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
+
 ## Como atualizar o site no futuro
 
 1. No GitHub, abra o repositório → clique no arquivo → ícone do **lápis** (✏️) para editar, ou **Add file → Upload files** para trocar o arquivo inteiro.
@@ -229,7 +238,8 @@ Para mudar uma **regra numérica** (horário de liberação, reservas por dia, d
 | Situação | O que fazer |
 |---|---|
 | **Sócio esqueceu a senha** | No Supabase: **Authentication → Users**, ache o e-mail → **⋯ → Delete user**. O pré-cadastro e as reservas dele **continuam**. Depois ele faz **Criar conta** de novo com o mesmo CPF e o mesmo e-mail. |
-| **Sócio mudou de e-mail** | No Supabase, **Table Editor → socios**, corrija o e-mail na linha dele; depois apague o usuário em **Authentication → Users** e ele cria a conta de novo com o e-mail novo. |
+| **Errou nome, CPF ou e-mail no pré-cadastro** | **Administração → Pré-cadastro → Editar**, na linha do sócio. Se ele ainda não criou a conta, dá para corrigir tudo. |
+| **Sócio mudou de e-mail** | Se ele **já criou a conta**: no Supabase, **Table Editor → socios**, corrija o e-mail na linha dele; depois apague o usuário em **Authentication → Users** e ele cria a conta de novo com o e-mail novo. |
 | **Sócio ficou adimplente** | **Administração → Pré-cadastro** → botão da situação financeira. |
 | **Bloquear um sócio por 7 dias** | **Administração → Pré-cadastro** → na linha dele, **Bloquear 7 dias** (ao lado da situação) e escreva o motivo, que aparece para o sócio. O prazo muda em **Regras e grade**. |
 | **Desbloquear antes do prazo** | **Administração → Pré-cadastro → Desbloquear**. |
