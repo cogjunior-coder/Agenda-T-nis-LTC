@@ -245,6 +245,19 @@ Para aplicar:
 2. **GitHub → Add file → Upload files:** arraste `app.js`, `index.html`, `supabase.sql` e `README.md` → **Commit changes**.
 3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
 
+### Ajuste de 17/12/2026 — chuva suspende as reservas (em vez de cancelar)
+
+- Ao fechar quadras por chuva (**Fechar Q1 e Q2 — hoje/amanhã** ou Tipo **Condição climática**), as reservas atingidas **não são mais canceladas na hora**: ficam **suspensas**.
+- O sócio vê a reserva como **Suspensa**, com o aviso "Quadra fechada por chuva, entre em contato com a secretaria", na agenda, em Minhas reservas e na janela da reserva. Na administração, a aba Reservas mostra **Suspensa (chuva)**. Quem tem notificações ativadas recebe o aviso no celular.
+- **Parou de chover:** remova o bloqueio (ou use **Liberar só …** na agenda, se for uma série). As reservas voltam a valer na hora, e os jogadores recebem o aviso "Quadra reaberta".
+- **Continuou fechada na hora do jogo:** a reserva é cancelada automaticamente, com o motivo "Cancelada por chuva: a quadra continuou fechada na hora do jogo", e os jogadores são avisados. Quem faz isso é a rotina que roda a cada minuto (a mesma das notificações) e também o próprio site quando alguém o abre.
+- Manutenção e Evento continuam cancelando as reservas na hora, como antes.
+
+Para aplicar:
+1. **Supabase → SQL Editor → New query:** cole o `supabase.sql` inteiro → **Run**. Nada é apagado.
+2. **GitHub → Add file → Upload files:** arraste `app.js`, `index.html`, `supabase.sql` e `README.md` → **Commit changes**.
+3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
+
 ## Como atualizar o site no futuro
 
 1. No GitHub, abra o repositório → clique no arquivo → ícone do **lápis** (✏️) para editar, ou **Add file → Upload files** para trocar o arquivo inteiro.

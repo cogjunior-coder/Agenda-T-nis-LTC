@@ -254,8 +254,82 @@ $$;
 -- Não há mais check-in nem bloqueio automático. O bloqueio de 7 dias agora é feito
 -- pela administração (função bloquear_socio). A função continua existindo, sem efeito,
 -- para não quebrar quem ainda chama por ela.
+-- Chuva: a reserva atingida por um fechamento de chuva fica SUSPENSA (continua ativa).
+-- Se a quadra reabrir (bloqueio removido ou liberado na data), ela volta a valer sozinha.
+-- Se a quadra continuar fechada na hora do jogo, ela é cancelada aqui. Esta função roda a cada
+-- minuto (/api/tick, agendado no Supabase) e também quando alguém abre o site com login.
+-- O nome antigo (aplicar_penalidades) foi mantido porque o /api/tick já a chama.
+drop function if exists public.aplicar_penalidades();
 create or replace function public.aplicar_penalidades() returns int
-language sql stable as $$ select 0 $$;
+language plpgsql security definer set search_path = public as $$
+declare n int; d int;
+begin
+  select duracao_min into d from public.configuracoes where id = 1;
+  update public.reservas r
+     set status = 'cancelada', cancelado_em = now(), cancelado_por = null, cancelamento_tardio = false,
+         motivo = 'Cancelada por chuva: a quadra continuou fechada na hora do jogo'
+   where r.status = 'ativa'
+     and r.data >= public.agora_local()::date - 1
+     and r.data + r.hora_inicio <= public.agora_local() + interval '1 minute'
+     and exists (select 1 from public.bloqueios b
+                  where b.tipo = 'clima' and r.quadra_id = any (b.quadras) and public.bloqueio_cobre(b, r.data)
+                    and public.minutos(b.hora_inicio) < public.minutos(r.hora_inicio) + d
+                    and public.minutos(b.hora_fim) > public.minutos(r.hora_inicio));
+  get diagnostics n = row_count;
+  return n;
+end $$;
+grant execute on function public.aplicar_penalidades() to anon, authenticated;
+
+-- Avisa (pelas notificações, se instaladas) os jogadores das reservas que um fechamento de chuva
+-- suspende ou libera. p_tipo: 'susp' ou 'reab'. p_data: só esta data (liberação de um dia).
+create or replace function public.avisar_chuva(b public.bloqueios, p_tipo text, p_data date default null) returns int
+language plpgsql security definer set search_path = public as $$
+declare r record; j record; n int := 0; d int; outro boolean;
+begin
+  select duracao_min into d from public.configuracoes where id = 1;
+  for r in select x.id, x.data, x.quadra_id, x.hora_inicio from public.reservas x
+            where x.status = 'ativa' and x.quadra_id = any (b.quadras)
+              and x.data + x.hora_inicio > public.agora_local()
+              and (p_data is null or x.data = p_data)
+              and (p_data is not null or public.bloqueio_cobre(b, x.data))
+              and public.minutos(b.hora_inicio) < public.minutos(x.hora_inicio) + d
+              and public.minutos(b.hora_fim) > public.minutos(x.hora_inicio) loop
+    if p_tipo = 'reab' then   -- continua fechada por outro bloqueio de chuva? então não avisa
+      select exists (select 1 from public.bloqueios o where o.id <> b.id and o.tipo = 'clima'
+                       and r.quadra_id = any (o.quadras) and public.bloqueio_cobre(o, r.data)
+                       and public.minutos(o.hora_inicio) < public.minutos(r.hora_inicio) + d
+                       and public.minutos(o.hora_fim) > public.minutos(r.hora_inicio)) into outro;
+      if outro then continue; end if;
+    end if;
+    n := n + 1;
+    if to_regprocedure('ltc_interno.notif_enfileirar(uuid,text,text,text,text)') is not null then
+      for j in select distinct socio_id from public.reserva_jogadores where reserva_id = r.id and socio_id is not null loop
+        if p_tipo = 'susp' then
+          perform ltc_interno.notif_enfileirar(j.socio_id, 'Quadra fechada por chuva',
+            ltc_interno.notif_quando(r.id) || ': sua reserva está suspensa. Se a quadra reabrir, ela volta a valer; se continuar fechada na hora do jogo, será cancelada. Dúvidas: secretaria.',
+            '/#minhas', 'susp-' || b.id || '-' || r.id || '-' || j.socio_id);
+        else
+          perform ltc_interno.notif_enfileirar(j.socio_id, 'Quadra reaberta',
+            ltc_interno.notif_quando(r.id) || ': sua reserva voltou a valer. Bom jogo!',
+            '/#minhas', 'reab-' || b.id || '-' || r.id || '-' || j.socio_id || '-' || coalesce(p_data::text, ''));
+        end if;
+      end loop;
+    end if;
+  end loop;
+  return n;
+end $$;
+revoke execute on function public.avisar_chuva(public.bloqueios, text, date) from public, anon, authenticated;
+
+-- Fechamento de chuva removido: avisa que as reservas voltaram a valer
+create or replace function public.chuva_removida() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if old.tipo = 'clima' then perform public.avisar_chuva(old, 'reab'); end if;
+  return old;
+end $$;
+drop trigger if exists ltc_chuva_removida on public.bloqueios;
+create trigger ltc_chuva_removida after delete on public.bloqueios
+  for each row execute function public.chuva_removida();
 
 -- ---------- Reservar ----------
 -- p_jogadores: lista com os OUTROS jogadores (1 em simples, 3 em duplas):
@@ -485,6 +559,12 @@ begin
     end if;
   end if;
 
+  -- Chuva: as reservas atingidas ficam suspensas (não são canceladas agora)
+  if b.tipo = 'clima' then
+    n := public.avisar_chuva(b, 'susp');
+    return jsonb_build_object('pendente', false, 'id', b.id, 'cancelados', 0, 'suspensas', n);
+  end if;
+
   select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'data', r.data, 'quadra', r.quadra_id,
            'hora', to_char(r.hora_inicio, 'HH24:MI'), 'titular', s.nome) order by r.data, r.hora_inicio), '[]'::jsonb),
          count(*)
@@ -514,6 +594,7 @@ language plpgsql security definer set search_path = public as $$
 begin
   if not public.is_admin() then raise exception 'Apenas a administração.'; end if;
   update public.bloqueios set excecoes = array_append(excecoes, p_data) where id = p_id;
+  perform public.avisar_chuva(b, 'reab', p_data) from public.bloqueios b where b.id = p_id and b.tipo = 'clima';
 end $$;
 
 -- ---------- Desbloqueio antecipado (administração, com comprovação) ----------
