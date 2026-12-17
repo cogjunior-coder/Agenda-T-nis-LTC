@@ -442,12 +442,101 @@ function admAvs(){
       $('#avOk').onclick=async()=>{$('#avOk').disabled=true;const {data,error}=await sb.rpc('enviar_aviso',{p_titulo:t,p_texto:m});if(error)return err(msgErr(error));close();
         if(data&&data.socios)$('#avM').value='';toast(data&&data.socios?`Aviso enviado para ${data.socios} sócio(s) com notificações ativadas.`:'Ninguém ativou as notificações ainda: o aviso não foi enviado.')}})};
 }
+/* ---------- Importar lista de sócios (Excel .xlsx ou CSV) ---------- */
+const semAc=t=>String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+async function lerXlsx(buf){
+  const u8=new Uint8Array(buf),dv=new DataView(buf);let e=-1;
+  for(let i=u8.length-22;i>=Math.max(0,u8.length-66000);i--)if(dv.getUint32(i,true)===0x06054b50){e=i;break}
+  if(e<0)throw new Error('O arquivo não parece ser um Excel (.xlsx) válido.');
+  const files={};let p=dv.getUint32(e+16,true);const n=dv.getUint16(e+10,true),td=new TextDecoder();
+  for(let k=0;k<n;k++){if(dv.getUint32(p,true)!==0x02014b50)break;
+    const met=dv.getUint16(p+10,true),cs=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+    files[td.decode(u8.subarray(p+46,p+46+nl))]={met,cs,lo};p+=46+nl+xl+cl}
+  const get=async nm=>{const f=files[nm];if(!f)return null;const st=f.lo+30+dv.getUint16(f.lo+26,true)+dv.getUint16(f.lo+28,true),raw=u8.subarray(st,st+f.cs);
+    if(f.met===0)return td.decode(raw);if(f.met!==8)throw new Error('Formato de compactação não suportado.');
+    return await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()};
+  const xml=t=>new DOMParser().parseFromString(t,'application/xml'),tags=(d,t)=>[...d.getElementsByTagNameNS('*',t)];
+  const wb=await get('xl/workbook.xml');if(!wb)throw new Error('O arquivo não parece ser um Excel (.xlsx) válido.');
+  const sh=tags(xml(wb),'sheet')[0],rid=sh&&(sh.getAttribute('r:id')||[...sh.attributes].find(a=>a.localName==='id')?.value);
+  let alvo='xl/worksheets/sheet1.xml';const rels=await get('xl/_rels/workbook.xml.rels');
+  if(rels&&rid){const r=tags(xml(rels),'Relationship').find(x=>x.getAttribute('Id')===rid);if(r){const t=r.getAttribute('Target');alvo=t.startsWith('/')?t.slice(1):'xl/'+t.replace(/^\.\//,'')}}
+  const ssx=await get('xl/sharedStrings.xml'),ss=ssx?tags(xml(ssx),'si').map(si=>tags(si,'t').map(t=>t.textContent).join('')):[];
+  const shx=await get(alvo);if(!shx)throw new Error('Não encontrei a primeira planilha do arquivo.');
+  const rows=[];
+  for(const row of tags(xml(shx),'row')){const out=[];
+    for(const c of tags(row,'c')){const ref=c.getAttribute('r')||'',col=[...ref.replace(/\d/g,'')].reduce((a,ch)=>a*26+ch.charCodeAt(0)-64,0)-1,t=c.getAttribute('t'),v=tags(c,'v')[0]?.textContent??'';
+      let val=t==='s'?(ss[+v]??''):t==='inlineStr'?tags(c,'t').map(x=>x.textContent).join(''):v;
+      if((!t||t==='n')&&/e/i.test(val)&&!isNaN(+val))val=Number(val).toFixed(0);
+      out[col<0?out.length:col]=val}
+    rows.push([...out].map(v=>v??''))}
+  return rows}
+function lerCsv(txt){
+  txt=txt.replace(/^\uFEFF/,'');const l1=txt.split(/\r?\n/)[0]||'',cnt=c=>l1.split(c).length;
+  const sep=[';','\t',','].sort((a,b)=>cnt(b)-cnt(a))[0];const rows=[];let row=[],f='',q=false;
+  for(let i=0;i<txt.length;i++){const ch=txt[i];
+    if(q){if(ch==='"'){if(txt[i+1]==='"'){f+='"';i++}else q=false}else f+=ch}
+    else if(ch==='"')q=true;else if(ch===sep){row.push(f);f=''}
+    else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&txt[i+1]==='\n')i++;row.push(f);rows.push(row);row=[];f=''}
+    else f+=ch}
+  if(f||row.length){row.push(f);rows.push(row)}
+  return rows}
+async function lerArquivo(file){
+  const buf=await file.arrayBuffer(),nm=file.name.toLowerCase();
+  if(nm.endsWith('.xls'))throw new Error('Arquivos .xls (Excel antigo) não são aceitos. No Excel, use Arquivo → Salvar como → Pasta de Trabalho do Excel (.xlsx) ou CSV.');
+  if(nm.endsWith('.xlsx')||new Uint8Array(buf.slice(0,2)).join()==='80,75')return lerXlsx(buf);
+  let txt;try{txt=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(_){txt=new TextDecoder('windows-1252').decode(buf)}
+  return lerCsv(txt)}
+function analisarLista(rows){
+  rows=rows.map(r=>r.map(c=>String(c??'').trim())).filter(r=>r.some(Boolean));
+  if(!rows.length)return {erro:'A lista está vazia.'};
+  const h=rows[0].map(semAc),achar=f=>h.findIndex(f);
+  let ci={nome:0,cpf:1,email:2,sit:-1,perfil:-1},ini=0;
+  if(h.some(c=>/nome|cpf|mail/.test(c))&&!rows[0].some(c=>c.includes('@')||cpfDig(c).length>=8)){
+    ci={nome:achar(c=>c.includes('nome')),cpf:achar(c=>c.includes('cpf')),email:achar(c=>c.includes('mail')),sit:achar(c=>c.includes('situa')||c.includes('adimpl')),perfil:achar(c=>c.includes('perfil')||c.includes('tipo'))};ini=1;
+    const falta=['nome','cpf','email'].filter(k=>ci[k]<0).map(k=>({nome:'Nome',cpf:'CPF',email:'E-mail'})[k]);
+    if(falta.length)return {erro:`Não encontrei a coluna ${falta.join(' e ')} no cabeçalho. A primeira linha deve ter os títulos Nome, CPF e E-mail.`}}
+  const porCpf=new Map(S.members.map(m=>[m.mat,m])),porMail=new Map(S.members.map(m=>[String(m.email||'').toLowerCase(),m]));
+  const vistosC=new Map(),vistosE=new Map(),novos=[],ja=[],probs=[];
+  rows.slice(ini).forEach((r,k)=>{const lin=k+ini+1,nome=(r[ci.nome]||'').replace(/\s+/g,' ');let cpf=cpfDig(r[ci.cpf]);const email=(r[ci.email]||'').toLowerCase().replace(/\s/g,'');
+    if(cpf.length>=8&&cpf.length<11)cpf=cpf.padStart(11,'0');
+    const sit=ci.sit>=0?semAc(r[ci.sit]):'',pf=ci.perfil>=0?semAc(r[ci.perfil]):'';
+    const pr=m=>probs.push({lin,nome:nome||'(sem nome)',m});
+    if(!nome)return pr('Nome em branco.');
+    if(!cpfOk(cpf))return pr(cpf?`CPF inválido (${cpfFmt(cpf)}).`:'CPF em branco.');
+    if(!/^\S+@\S+\.\S+$/.test(email))return pr(email?`E-mail inválido (${email}).`:'E-mail em branco.');
+    if(porCpf.has(cpf))return ja.push({lin,nome,cpf});
+    if(porMail.has(email))return pr(`E-mail já usado por ${porMail.get(email).nome}.`);
+    if(vistosC.has(cpf))return pr(`CPF repetido na lista (linha ${vistosC.get(cpf)}).`);
+    if(vistosE.has(email))return pr(`E-mail repetido na lista (linha ${vistosE.get(email)}).`);
+    vistosC.set(cpf,lin);vistosE.set(email,lin);
+    novos.push({nome,cpf,email,perfil:pf.startsWith('prof')?'professor':pf.startsWith('adm')?'admin':'socio',adimplente:!sit.startsWith('inadim')})});
+  return {novos,ja,probs}}
+function baixarModelo(){
+  const t='\uFEFFNome;CPF;E-mail;Situação\r\nMaria Souza;123.456.789-09;maria.souza@email.com;Adimplente\r\n';
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/csv;charset=utf-8'}));a.download='modelo_pre-cadastro_LTC.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+function previaImport(res){
+  if(res.erro)return dlg('Importar lista',`<div class="err" style="margin:0">${esc(res.erro)}</div>`,'');
+  const {novos,ja,probs}=res,nI=novos.filter(n=>!n.adimplente).length,nP=novos.filter(n=>n.perfil!=='socio').length;
+  const tab=(lst,f)=>`<div class="tw" style="max-height:220px;overflow:auto"><table class="t"><thead><tr><th>Linha</th><th>Nome</th><th>${f}</th></tr></thead><tbody>${lst}</tbody></table></div>`;
+  dlg('Conferir antes de importar',`<p style="margin:0">Encontrei na lista:</p>
+   <div style="display:flex;flex-wrap:wrap;gap:8px"><span class="tag ok">${novos.length} novo(s) para incluir</span><span class="tag mut">${ja.length} já cadastrado(s)</span><span class="tag ${probs.length?'bad':'mut'}">${probs.length} com problema</span></div>
+   ${novos.length?`<p class="sub" style="margin:0">Serão incluídos como ${nI?`<b>${nI}</b> inadimplente(s) e os demais adimplentes`:'adimplentes'}${nP?`; ${nP} com perfil de professor ou administrador`:''}. Cada um poderá criar a conta com o CPF e o e-mail da lista.</p>`:''}
+   ${probs.length?`<p style="margin:0"><b>Com problema (não serão incluídos):</b></p>${tab(probs.map(p=>`<tr><td>${p.lin}</td><td>${esc(p.nome)}</td><td>${esc(p.m)}</td></tr>`).join(''),'Motivo')}`:''}
+   ${ja.length?`<details><summary>Ver os ${ja.length} já cadastrados (ficam como estão)</summary>${tab(ja.map(p=>`<tr><td>${p.lin}</td><td>${esc(p.nome)}</td><td class="nw">${esc(cpfFmt(p.cpf))}</td></tr>`).join(''),'CPF')}</details>`:''}`,
+   novos.length?`<button class="btn pri" id="impOk">Incluir ${novos.length} no pré-cadastro</button>`:'',
+   ()=>{const b=$('#impOk');if(!b)return;b.onclick=async()=>{b.disabled=true;b.textContent='Incluindo…';let ok=0,bad=0;
+     for(let i=0;i<novos.length;i+=100){const lote=novos.slice(i,i+100);const {error}=await sb.from('socios').insert(lote);
+       if(!error){ok+=lote.length;continue}
+       for(const r of lote){const {error:e2}=await sb.from('socios').insert(r);e2?bad++:ok++}}
+     close();await load();toast(`${ok} sócio(s) incluído(s) no pré-cadastro.`+(bad?` ${bad} não entraram (CPF ou e-mail já existente).`:''))}})}
 function admPre(){
   const ap=$('#ap'),q=(ap.dataset.q||'');
   const rows=S.members.filter(m=>(m.nome+' '+m.mat+' '+cpfFmt(m.mat)+' '+m.email).toLowerCase().includes(q.toLowerCase()));
   const nA=S.members.filter(m=>m.ativa).length,nI=S.members.filter(m=>!m.adimp).length,nB=S.members.filter(isBlk).length;
   ap.innerHTML=`<div class="grid2"><div class="card"><h3>Novo pré-cadastro</h3><p class="sub">Só quem está nesta lista consegue criar conta no site.</p><div class="fg" style="margin-top:10px"><label class="f">Nome<input id="nn"></label><label class="f">CPF<input id="nm" inputmode="numeric" placeholder="000.000.000-00"></label><label class="f">E-mail<input type="email" id="ne"></label><label class="f">Perfil<select id="np"><option value="socio">Sócio</option><option value="professor">Professor</option><option value="admin">Administrador</option></select></label><label class="f">Situação<select id="ns"><option value="1">Adimplente</option><option value="0">Inadimplente</option></select></label></div><div class="err" id="pe" hidden style="margin-top:10px"></div><button class="btn pri" id="add" style="margin-top:12px">Adicionar ao pré-cadastro</button></div>
-  <div class="card"><h3>Importar lista</h3><p class="sub">Cole uma linha por sócio: <b>Nome;CPF;E-mail</b></p><textarea id="csv" rows="4" style="margin-top:10px" placeholder="Maria Souza;123.456.789-09;maria.souza@email.com"></textarea><button class="btn" id="imp" style="margin-top:10px">Importar</button></div></div>
+  <div class="card"><h3>Importar lista</h3><p class="sub">Envie a planilha do clube em <b>Excel (.xlsx)</b> ou <b>CSV</b>, com as colunas <b>Nome</b>, <b>CPF</b> e <b>E-mail</b> (opcional: <b>Situação</b>). O site confere tudo antes de incluir.</p>
+   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><label class="btn pri" style="cursor:pointer">Escolher arquivo<input type="file" id="impF" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden></label><button class="btn" id="impM">Baixar modelo</button></div>
+   <details style="margin-top:10px"><summary>Ou cole as linhas</summary><p class="sub">Uma linha por sócio: <b>Nome;CPF;E-mail</b></p><textarea id="csv" rows="4" style="margin-top:6px" placeholder="Maria Souza;123.456.789-09;maria.souza@email.com"></textarea><button class="btn" id="imp" style="margin-top:8px">Conferir e importar</button></details></div></div>
   <div class="head" style="margin-top:18px"><div><h3>Sócios pré-cadastrados</h3><p class="sub">${S.members.length} no total · ${nA} com conta criada · ${nI} inadimplente(s) · ${nB} bloqueado(s) pela administração</p></div><label class="f" style="width:240px">Buscar<input id="q" value="${esc(q)}" placeholder="nome, CPF ou e-mail"></label></div>
   <div class="tw"><table class="t stack"><thead><tr><th>Nome</th><th>CPF</th><th>E-mail</th><th>Perfil</th><th>Conta no site</th><th>Situação</th><th></th></tr></thead><tbody>${rows.map(m=>`<tr><td><b>${esc(m.nome)}</b></td><td class="nw">${esc(cpfFmt(m.mat))}</td><td>${esc(m.email)}</td><td>${m.papel==='admin'?'Administrador':m.papel==='professor'?'Professor':'Sócio'}</td><td>${m.ativa?'<span class="tag ok">Criada</span>':'<span class="tag mut">Aguardando cadastro</span>'}</td><td><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><button class="btn sm" data-fl="${m.id}" aria-label="Alternar situação de ${esc(m.nome)}"><span class="tag ${m.adimp?'ok':'bad'}">${m.adimp?'Adimplente':'Inadimplente'}</span> alterar</button>${isBlk(m)?`<span class="tag bad" title="${esc(m.bloqMot||'')}">Bloqueado até ${fmtT(m.bloqAte)}</span><button class="btn sm" data-ub="${m.id}">Desbloquear</button>`:m.papel==='socio'?`<button class="btn sm dan" data-bq="${m.id}">Bloquear ${S.rules.pena} dias</button>`:''}</div>${isBlk(m)&&m.bloqMot?`<small>${esc(m.bloqMot)}</small>`:''}</td><td>${m.id!==S.me?`<button class="btn sm dan" data-rm="${m.id}">Excluir</button>`:''}</td></tr>`).join('')||'<tr><td colspan="7" class="empty">Ninguém encontrado.</td></tr>'}</tbody></table></div>`;
   const q$=$('#q');q$.oninput=()=>{ap.dataset.q=q$.value;admPre();const n=$('#q');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
@@ -456,10 +545,10 @@ function admPre(){
   cpfInput($('#nm'));$('#add').onclick=async()=>{const pe=$('#pe'),v=val($('#nn').value,$('#nm').value,$('#ne').value);if(v.erro){pe.textContent=v.erro;pe.hidden=false;return}
     const {error}=await sb.from('socios').insert({...v,perfil:$('#np').value,adimplente:$('#ns').value==='1'});
     if(error){pe.textContent=msgErr(error);pe.hidden=false;return}await load();toast('Pré-cadastro incluído. A pessoa já pode criar a conta.')};
-  $('#imp').onclick=async()=>{const ls=$('#csv').value.split('\n').map(l=>l.trim()).filter(Boolean);let ok=0,bad=0;
-    for(const l of ls){const p=l.split(/[;\t,]/),v=p.length<3?{erro:1}:val(p[0],p[1],p[2]);if(v.erro){bad++;continue}
-      const {error}=await sb.from('socios').insert({...v,perfil:'socio',adimplente:true});error?bad++:ok++}
-    await load();toast(`${ok} incluído(s)`+(bad?` · ${bad} ignorado(s) por duplicidade ou erro`:''))};
+  $('#imp').onclick=()=>{const t=$('#csv').value.trim();if(!t)return toast('Cole ao menos uma linha.');previaImport(analisarLista(lerCsv(t)))};
+  $('#impM').onclick=baixarModelo;
+  $('#impF').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+    try{previaImport(analisarLista(await lerArquivo(f)))}catch(x){previaImport({erro:x.message||'Não consegui ler o arquivo.'})}};
   ap.querySelectorAll('[data-bq]').forEach(b=>b.onclick=()=>{const m=M(b.dataset.bq);dlg('Bloquear reservas',`<p style="margin:0">Bloquear <b>${esc(m.nome)}</b> por <b>${S.rules.pena} dias</b>? Durante o bloqueio, ele não faz novas reservas nem pode ser escolhido como parceiro. As reservas já feitas continuam (cancele-as na agenda, se for o caso).</p><label class="f">Motivo (aparece para o sócio)<textarea id="bqm" rows="3" maxlength="200" placeholder="Ex.: não compareceu ao horário reservado"></textarea></label>`,'<button class="btn dan" id="bqok">Bloquear</button>',()=>{$('#bqok').onclick=async()=>{const {data,error}=await sb.rpc('bloquear_socio',{p_socio:m.id,p_motivo:$('#bqm').value.trim()});if(error)return err(msgErr(error));close();await load();toast(`${m.nome} bloqueado até ${fmtT(Date.parse(data))}.`)}})});
   ap.querySelectorAll('[data-ub]').forEach(b=>b.onclick=()=>{const m=M(b.dataset.ub);dlg('Desbloquear reservas',`<p style="margin:0"><b>${esc(m.nome)}</b> está bloqueado até ${fmtT(m.bloqAte)}${m.bloqMot?` (${esc(m.bloqMot)})`:''}.</p><label class="f">Observação (opcional)<textarea id="ubm" rows="2" placeholder="Ex.: conversou com a secretaria"></textarea></label>`,'<button class="btn pri" id="ubok">Desbloquear agora</button>',()=>{$('#ubok').onclick=async()=>{const t=$('#ubm').value.trim();const {error}=await sb.rpc('desbloquear_socio',{p_socio:m.id,p_motivo:t});if(error)return err(msgErr(error));close();await load();toast(m.nome+' desbloqueado — já pode reservar.')}})});
   ap.querySelectorAll('[data-fl]').forEach(b=>b.onclick=async()=>{const m=M(b.dataset.fl);const {error}=await sb.from('socios').update({adimplente:!m.adimp}).eq('id',m.id);if(error)return toast(msgErr(error));await load();toast(`${m.nome}: ${!m.adimp?'adimplente — reservas liberadas':'inadimplente — novas reservas bloqueadas'}.`)});

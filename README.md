@@ -204,6 +204,18 @@ Para aplicar:
 2. **GitHub → Add file → Upload files:** arraste `app.js`, `index.html`, `supabase.sql` e `README.md` → **Commit changes**.
 3. Depois que a Vercel publicar (cerca de 1 minuto), abra o site e aperte **Ctrl+F5**.
 
+### Ajuste de 17/12/2026 — importar a lista de sócios em Excel ou CSV
+
+- Em **Administração → Pré-cadastro → Importar lista**, clique em **Escolher arquivo** e envie a planilha do clube em **Excel (.xlsx)** ou **CSV**.
+- A primeira linha deve ter os títulos **Nome**, **CPF** e **E-mail** (em qualquer ordem). A coluna **Situação** (Adimplente/Inadimplente) e a coluna **Perfil** (Sócio/Professor/Administrador) são opcionais: sem elas, todos entram como sócio adimplente.
+- Antes de incluir, o site mostra um resumo: quantos são novos, quantos já estavam cadastrados (ficam como estão) e as linhas com problema (CPF inválido, e-mail em branco, CPF ou e-mail repetido), com o número da linha. Só os novos entram.
+- CPF que o Excel guardou como número, sem o zero da frente, é corrigido sozinho.
+- **Baixar modelo** gera uma planilha de exemplo com as colunas certas.
+- Arquivos **.xls** (Excel antigo) não são aceitos: no Excel, use **Salvar como → Pasta de Trabalho do Excel (.xlsx)** ou **CSV**.
+- Colar as linhas (**Nome;CPF;E-mail**) continua funcionando, em **Ou cole as linhas**.
+
+Para aplicar: **GitHub → Add file → Upload files**, arraste `app.js` e `README.md` → **Commit changes**. Não precisa rodar nada no Supabase. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
+
 ## Como atualizar o site no futuro
 
 1. No GitHub, abra o repositório → clique no arquivo → ícone do **lápis** (✏️) para editar, ou **Add file → Upload files** para trocar o arquivo inteiro.
