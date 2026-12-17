@@ -234,6 +234,17 @@ Para aplicar: **GitHub → Add file → Upload files**, arraste `app.js` e `READ
 
 Para aplicar: **GitHub → Add file → Upload files**, arraste `app.js` e `README.md` → **Commit changes**. Não precisa rodar nada no Supabase. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
 
+### Ajuste de 17/12/2026 — professor sem cadastro e bloqueio do tipo Evento
+
+- **Aula com professor sem cadastro:** em **Administração → Bloqueios**, Tipo **Aula fixa**, o campo Professor tem a opção **Outro (escrever o nome)**. O nome digitado aparece na agenda ("Aula · Prof. Fulano"), na lista de bloqueios e no PDF.
+- **Novo tipo Evento** (torneio, festa, clínica…): escolha **Evento** e escreva qual é o evento no campo que aparece. Na agenda, ele aparece em **lilás**, com o nome do evento. As reservas que caírem no horário são canceladas, com o motivo "Cancelada por bloqueio: Evento (nome do evento)", e os jogadores recebem a notificação.
+- A legenda da agenda e o PDF da portaria ganharam a cor do Evento.
+
+Para aplicar:
+1. **Supabase → SQL Editor → New query:** cole o `supabase.sql` inteiro → **Run**. Nada é apagado: entram o tipo Evento e a coluna do nome do professor.
+2. **GitHub → Add file → Upload files:** arraste `app.js`, `index.html`, `supabase.sql` e `README.md` → **Commit changes**.
+3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
+
 ## Como atualizar o site no futuro
 
 1. No GitHub, abra o repositório → clique no arquivo → ícone do **lápis** (✏️) para editar, ou **Add file → Upload files** para trocar o arquivo inteiro.

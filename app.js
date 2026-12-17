@@ -130,7 +130,7 @@ async function load(quiet){
     S.bookings=rs.data.map(r=>{const js=(r.reserva_jogadores||[]).slice().sort((a,b)=>a.posicao-b.posicao);const tel={};
       const players=js.length?js.map(j=>{if(j.socio_id)return j.socio_id;const k='g:'+j.convidado_nome;tel[k]=j.convidado_tel||'';return k}):[r.titular_id];
       return {id:r.id,date:r.data,court:r.quadra_id,slot:hhmm(r.hora_inicio),tipo:r.tipo,status:r.status,motivo:r.motivo,checkin:localHM(r.checkin_em),noshow:r.nao_utilizada,cxDia:r.cancelado_em?new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date(r.cancelado_em)):null,tardio:false,porAdm:!!(r.criado_por&&r.criado_por!==r.titular_id),players,tel}});
-    S.blocks=bs.data.map(b=>({id:b.id,tipo:b.tipo,prof:b.professor_id,socio:b.socio_id,courts:b.quadras,ini:hhmm(b.hora_inicio),fim:hhmm(b.hora_fim),date:b.data,dows:b.dias_semana,de:b.vigencia_inicio,ate:b.vigencia_fim,exc:b.excecoes||[],motivo:b.motivo||''}));
+    S.blocks=bs.data.map(b=>({id:b.id,tipo:b.tipo,prof:b.professor_id,profNome:b.professor_nome||'',socio:b.socio_id,courts:b.quadras,ini:hhmm(b.hora_inicio),fim:hhmm(b.hora_fim),date:b.data,dows:b.dias_semana,de:b.vigencia_inicio,ate:b.vigencia_fim,exc:b.excecoes||[],motivo:b.motivo||''}));
     S.ready=true;S.erro='';
   }catch(e){S.ready=true;S.erro=msgErr(e)}
   if(location.hash==='#admin'&&!isAdm())location.hash='agenda';
@@ -171,7 +171,8 @@ const ended=b=>b.date<TODAY||(b.date===TODAY&&nowMin()>=(b.fim?mins(b.fim):mins(
 const openOn=(id,date)=>S.bookings.filter(b=>b.status==='ativa'&&b.date===date&&b.players.includes(id)&&!ended(b));
 const countDay=(id,date)=>openOn(id,date).length;
 const closedFor=(date,slot)=>date<TODAY||(date===TODAY&&nowMin()>=mins(slot)+DUR);
-const blkLabel=b=>b.tipo==='fixa'?(b.motivo||'Horário fixo'):b.tipo==='aula'?(M(b.prof)?'Aula · '+short(b.prof):'Aula'):b.tipo==='manut'?'Manutenção':'Chuva / clima';
+const profTxt=b=>M(b.prof)?M(b.prof).nome:(b.profNome||'');
+const blkLabel=b=>b.tipo==='fixa'?(b.motivo||'Horário fixo'):b.tipo==='aula'?(M(b.prof)?'Aula · '+short(b.prof):b.profNome?'Aula · '+b.profNome:'Aula'):b.tipo==='evento'?'Evento':b.tipo==='manut'?'Manutenção':'Chuva / clima';
 const toast=t=>{const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(e._t);e._t=setTimeout(()=>e.style.display='none',4200)};
 
 /* ---------- previsão (exemplo, no formato Windguru) ---------- */
@@ -274,7 +275,7 @@ function drawAgenda(){
   });
   if(day===TODAY){const n=nowMin();if(n>=OPEN&&n<CLOSE)g+=`<div class="now" data-t="${hm(n)}" style="top:calc(8px + 56px + ${(n-OPEN)/30} * var(--rh))"></div>`}
   g+='</div>';
-  h+=g+`<div class="legend"><span><i class="sw" style="border:1.5px dashed var(--pri)"></i>Livre</span><span><i class="sw" style="background:var(--pri)"></i>Sua reserva</span><span><i class="sw" style="background:var(--sch)"></i>Reservada</span><span><i class="sw" style="background:var(--okBg);box-shadow:inset 3px 0 0 var(--ok)"></i>Horário fixo</span><span><i class="sw" style="background:var(--badBg);box-shadow:inset 3px 0 0 var(--red)"></i>Aula</span><span><i class="sw" style="background:repeating-linear-gradient(45deg,var(--card2) 0 3px,#999 3px 5px)"></i>Manutenção</span><span><i class="sw" style="background:repeating-linear-gradient(45deg,var(--sch) 0 3px,var(--rain) 3px 5px)"></i>Chuva / clima</span><span style="color:var(--rain);font-weight:700">${ICON.drop} chance de chuva nas descobertas</span></div>`;
+  h+=g+`<div class="legend"><span><i class="sw" style="border:1.5px dashed var(--pri)"></i>Livre</span><span><i class="sw" style="background:var(--pri)"></i>Sua reserva</span><span><i class="sw" style="background:var(--sch)"></i>Reservada</span><span><i class="sw" style="background:var(--okBg);box-shadow:inset 3px 0 0 var(--ok)"></i>Horário fixo</span><span><i class="sw" style="background:var(--badBg);box-shadow:inset 3px 0 0 var(--red)"></i>Aula</span><span><i class="sw" style="background:var(--evtBg);box-shadow:inset 3px 0 0 var(--evt)"></i>Evento</span><span><i class="sw" style="background:repeating-linear-gradient(45deg,var(--card2) 0 3px,#999 3px 5px)"></i>Manutenção</span><span><i class="sw" style="background:repeating-linear-gradient(45deg,var(--sch) 0 3px,var(--rain) 3px 5px)"></i>Chuva / clima</span><span style="color:var(--rain);font-weight:700">${ICON.drop} chance de chuva nas descobertas</span></div>`;
   $('#view').innerHTML=h;
 }
 
@@ -339,7 +340,7 @@ function cancelDlg(bk){
 function blockInfo(bl){
   const rec=!bl.date,fx=bl.tipo==='fixa',excF=(bl.exc||[]).filter(d=>d>=TODAY).sort();
   const body=fx?`<dl class="kv"><dt>Descrição</dt><dd><b>${esc(bl.motivo||'–')}</b></dd><dt>Quadras</dt><dd>${bl.courts.map(x=>esc(C(x).nome)).join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd>${isAdm()&&excF.length?`<dt>Cancelado em</dt><dd>${excF.map(fmtD).join(', ')}</dd>`:''}</dl><p class="sub" style="margin:0">Horário fixo semanal: não precisa ser marcado no dia anterior. Só a administração cancela uma data ou encerra o horário fixo.</p>`
-    :`<dl class="kv"><dt>Quadras</dt><dd>${bl.courts.join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd><dt>Motivo</dt><dd>${esc(bl.motivo||'–')}</dd></dl>`;
+    :`<dl class="kv"><dt>Quadras</dt><dd>${bl.courts.join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd>${bl.tipo==='aula'&&profTxt(bl)?`<dt>Professor</dt><dd>${esc(profTxt(bl))}</dd>`:''}<dt>${bl.tipo==='evento'?'Evento':bl.tipo==='aula'?'Observação':'Motivo'}</dt><dd>${esc(bl.motivo||'–')}</dd></dl>`;
   dlg(esc(fx?'Horário fixo':blkLabel(bl)),body,
    isAdm()?(rec?`<button class="btn" id="one">${fx?'Cancelar só':'Liberar só'} ${fmtD(day)}</button>`:'')+`<button class="btn dan" id="del">${fx?'Encerrar horário fixo':'Remover '+(rec?'série':'bloqueio')}</button>`:'',()=>{
     if(!isAdm())return;const o=$('#one');if(o)o.onclick=async()=>{const {error}=await sb.rpc('liberar_data_bloqueio',{p_id:bl.id,p_data:day});if(error)return err(msgErr(error));close();await load();toast(fx?`Horário fixo cancelado em ${fmtD(day)} — o horário ficou livre para reserva.`:'Bloqueio liberado somente nesta data.')};
@@ -575,8 +576,9 @@ function admBlq(){
   const tOpt=(sel)=>TIMES.map(t=>`<option ${t===sel?'selected':''}>${t}</option>`).join('');
   const p=pre||{};pre=null;
   ap.innerHTML=`<div class="grid2"><div class="card"><h3>Horário fixo, aula ou bloqueio</h3><div class="fg" style="margin-top:10px">
-  <label class="f">Tipo<select id="bt"><option value="fixa">Horário fixo de sócios</option><option value="aula">Aula fixa (professor)</option><option value="manut">Manutenção</option><option value="clima">Condição climática</option></select></label>
-  <label class="f" id="bpw">Professor<select id="bp">${profs.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('')}</select></label>
+  <label class="f">Tipo<select id="bt"><option value="fixa">Horário fixo de sócios</option><option value="aula">Aula fixa (professor)</option><option value="evento">Evento (torneio, festa…)</option><option value="manut">Manutenção</option><option value="clima">Condição climática</option></select></label>
+  <label class="f" id="bpw">Professor<select id="bp">${profs.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('')}<option value="__n">Outro (escrever o nome)</option></select></label>
+  <label class="f" id="bpnw">Nome do professor<input id="bpn" maxlength="80" placeholder="Ex.: Prof. Marcos Lima"></label>
   <label class="f">Das<select id="bi">${tOpt(p.slot||'06:00')}</select></label><label class="f">Até<select id="bf">${tOpt(p.slot?hm(mins(p.slot)+DUR):'23:00')}</select></label></div>
   <p class="f" style="margin:12px 0 6px;font-size:14px;font-weight:600;color:var(--mut)">Quadras</p><div class="chips" id="bc">${S.courts.map(c=>`<label><input type="checkbox" value="${c.id}" ${p.cid===c.id?'checked':''}>${esc(c.nome)} <small>(${c.tipo.toLowerCase()})</small></label>`).join('')}</div>
   <p class="f" style="margin:12px 0 6px;font-size:14px;font-weight:600;color:var(--mut)">Quando</p><div class="seg" role="group" id="bw"><button data-w="d" aria-pressed="true">Data única</button><button data-w="r" aria-pressed="false">Toda semana</button></div>
@@ -588,15 +590,17 @@ function admBlq(){
   <div class="card"><h3>Chuva agora</h3><p class="sub">Fecha as quadras descobertas (1 e 2) a partir do próximo horário até o fim do dia. A Quadra 3, coberta, continua liberada.</p>
   <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn pri" data-rain="${TODAY}">Fechar Q1 e Q2 — hoje</button><button class="btn" data-rain="${TOM}">Fechar Q1 e Q2 — amanhã (dia todo)</button></div></div></div>
   <h3 style="margin:18px 0 10px">Bloqueios cadastrados</h3>
-  <div class="tw"><table class="t stack"><thead><tr><th>Tipo</th><th>Quadras</th><th>Quando</th><th>Horário</th><th>Descrição / professor / motivo</th><th></th></tr></thead><tbody>${S.blocks.slice().sort((a,b)=>({fixa:0,aula:1,manut:2,clima:3}[a.tipo]-{fixa:0,aula:1,manut:2,clima:3}[b.tipo])||((a.dows||[])[0]??9)-((b.dows||[])[0]??9)||mins(a.ini)-mins(b.ini)).map(b=>{const exF=(b.exc||[]).filter(d=>d>=TODAY).sort();return `<tr><td><span class="tag ${b.tipo==='fixa'?'ok':b.tipo==='aula'?'bad':b.tipo==='clima'?'info':'mut'}">${b.tipo==='fixa'?'Horário fixo':b.tipo==='aula'?'Aula':b.tipo==='manut'?'Manutenção':'Clima'}</span></td><td>${b.courts.join(', ')}</td><td>${esc(whenTxt(b))}${exF.length?`<br><small>cancelado em ${exF.map(fmtD).join(', ')}</small>`:''}</td><td class="nw">${b.ini}–${b.fim}</td><td>${b.tipo==='fixa'?`<b>${esc(b.motivo||'–')}</b>`:esc(b.tipo==='aula'?M(b.prof)?.nome:b.motivo)}</td><td><button class="btn sm dan" data-db="${b.id}">${b.tipo==='fixa'?'Encerrar':'Remover'}</button></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Nenhum bloqueio.</td></tr>'}</tbody></table></div>`;
+  <div class="tw"><table class="t stack"><thead><tr><th>Tipo</th><th>Quadras</th><th>Quando</th><th>Horário</th><th>Descrição / professor / motivo</th><th></th></tr></thead><tbody>${S.blocks.slice().sort((a,b)=>({fixa:0,aula:1,evento:2,manut:3,clima:4}[a.tipo]-{fixa:0,aula:1,evento:2,manut:3,clima:4}[b.tipo])||((a.dows||[])[0]??9)-((b.dows||[])[0]??9)||mins(a.ini)-mins(b.ini)).map(b=>{const exF=(b.exc||[]).filter(d=>d>=TODAY).sort();return `<tr><td><span class="tag ${b.tipo==='fixa'?'ok':b.tipo==='aula'?'bad':b.tipo==='evento'?'evt':b.tipo==='clima'?'info':'mut'}">${b.tipo==='fixa'?'Horário fixo':b.tipo==='aula'?'Aula':b.tipo==='evento'?'Evento':b.tipo==='manut'?'Manutenção':'Clima'}</span></td><td>${b.courts.join(', ')}</td><td>${esc(whenTxt(b))}${exF.length?`<br><small>cancelado em ${exF.map(fmtD).join(', ')}</small>`:''}</td><td class="nw">${b.ini}–${b.fim}</td><td>${b.tipo==='fixa'||b.tipo==='evento'?`<b>${esc(b.motivo||'–')}</b>`:esc(b.tipo==='aula'?profTxt(b):b.motivo)}</td><td><button class="btn sm dan" data-db="${b.id}">${b.tipo==='fixa'?'Encerrar':'Remover'}</button></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Nenhum bloqueio.</td></tr>'}</tbody></table></div>`;
   let w='d';
   const setW=v=>{w=v;$('#bw').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.w===v));$('#bwd').hidden=w!=='d';$('#bwr').hidden=w!=='r'};
   const HELP={fixa:'Horário fixo: vaga garantida toda semana, sem marcar no dia anterior. A descrição aparece na agenda (ex.: Quinto Set). Se as quadras têm horários diferentes, crie um horário fixo para cada quadra. Para cancelar uma data, clique no horário na agenda daquele dia.',
     aula:'Aula fixa: bloqueia as quadras nos dias e horários do professor. Para liberar uma data, clique na aula na agenda daquele dia.',
+    evento:'Evento: bloqueia as quadras para torneios e eventos do clube. O nome do evento aparece na agenda. Reservas que caírem no evento são canceladas e os jogadores, avisados.',
     manut:'Reservas que caírem no bloqueio são canceladas e os jogadores, avisados.',clima:'Reservas que caírem no bloqueio são canceladas e os jogadores, avisados.'};
-  const syncT=()=>{const t=$('#bt').value;$('#bpw').style.display=t==='aula'?'':'none';$('#bml').textContent=t==='fixa'?'Descrição (aparece na agenda)':t==='aula'?'Observação':'Motivo';
+  const syncP=()=>{$('#bpnw').style.display=$('#bt').value==='aula'&&$('#bp').value==='__n'?'':'none'};$('#bp').onchange=syncP;
+  const syncT=()=>{const t=$('#bt').value;$('#bpw').style.display=t==='aula'?'':'none';syncP();$('#bml').textContent=t==='fixa'?'Descrição (aparece na agenda)':t==='aula'?'Observação':t==='evento'?'Qual é o evento (aparece na agenda)':'Motivo';
     $('#bw').querySelector('[data-w="d"]').disabled=t==='fixa';if(t==='fixa'){setW('r');$('#bf').value=hm(mins($('#bi').value)+DUR)}
-    $('#bm').placeholder=t==='fixa'?'Ex.: Quinto Set':t==='aula'?'Opcional. Ex.: turma infantil':'Ex.: troca da rede, quadra encharcada';$('#bhelp').textContent=HELP[t]};
+    $('#bm').placeholder=t==='fixa'?'Ex.: Quinto Set':t==='aula'?'Opcional. Ex.: turma infantil':t==='evento'?'Ex.: Torneio de Verão do LTC':'Ex.: troca da rede, quadra encharcada';$('#bhelp').textContent=HELP[t]};
   $('#bt').onchange=syncT;$('#bi').addEventListener('change',()=>{if($('#bt').value==='fixa')$('#bf').value=hm(mins($('#bi').value)+DUR)});
   $('#bw').onclick=e=>{const b=e.target.closest('[data-w]');if(!b||b.disabled)return;setW(b.dataset.w)};
   syncT();
@@ -604,7 +608,11 @@ function admBlq(){
     const courts=[...$('#bc').querySelectorAll('input:checked')].map(i=>i.value),ini=$('#bi').value,fim=$('#bf').value,tipo=$('#bt').value;
     if(!courts.length)return fail('Escolha ao menos uma quadra.');if(mins(fim)<=mins(ini))return fail('O horário final precisa ser depois do inicial.');
     if(tipo==='fixa'&&!$('#bm').value.trim())return fail('Escreva a descrição do horário fixo (ex.: Quinto Set).');
-    const b={id:'k'+Date.now(),tipo,prof:tipo==='aula'?$('#bp').value:null,courts,ini,fim,exc:[],motivo:$('#bm').value.trim()||(tipo==='aula'?'Aulas':'')};
+    if(tipo==='evento'&&!$('#bm').value.trim())return fail('Escreva qual é o evento (ex.: Torneio de Verão).');
+    const pv=tipo==='aula'?$('#bp').value:'',pn=$('#bpn').value.trim();
+    if(tipo==='aula'&&pv==='__n'&&!pn)return fail('Escreva o nome do professor.');
+    if(tipo==='aula'&&!pv)return fail('Escolha o professor.');
+    const b={id:'k'+Date.now(),tipo,prof:tipo==='aula'&&pv!=='__n'?pv:null,profNome:tipo==='aula'&&pv==='__n'?pn:'',courts,ini,fim,exc:[],motivo:$('#bm').value.trim()||(tipo==='aula'?'Aulas':'')};
     if(w==='d'){if(!$('#bd').value)return fail('Informe a data.');b.date=$('#bd').value;b.dows=null}
     else{b.dows=[...$('#bdw').querySelectorAll('input:checked')].map(i=>+i.value);if(!b.dows.length)return fail('Marque os dias da semana.');b.date=null;b.de=$('#bde').value||null;b.ate=$('#bae').value||null}
     if((tipo==='manut'||tipo==='clima')&&!b.motivo)return fail('Descreva o motivo do bloqueio.');
@@ -622,13 +630,13 @@ function admBlq(){
   ap.querySelectorAll('[data-db]').forEach(x=>x.onclick=()=>{const bl=S.blocks.find(k=>k.id===x.dataset.db),fx=bl.tipo==='fixa';dlg(fx?'Encerrar horário fixo':'Remover',`<p style="margin:0">${fx?`Encerrar o horário fixo <b>${esc(bl.motivo||'')}</b> (${esc(whenTxt(bl))}, ${bl.courts.join(', ')}, ${bl.ini}–${bl.fim})? O horário volta a ficar livre para reservas.`:`Remover ${esc(blkLabel(bl))} (${esc(whenTxt(bl))}, ${bl.ini}–${bl.fim})?`}</p>`,`<button class="btn dan" id="okdb">${fx?'Encerrar':'Remover'}</button>`,()=>{$('#okdb').onclick=async()=>{const {error}=await sb.from('bloqueios').delete().eq('id',bl.id);if(error)return err(msgErr(error));close();await load();toast(fx?'Horário fixo encerrado.':'Bloqueio removido.')}})});
 }
 async function addBlock(b){
-  const p={tipo:b.tipo,professor_id:b.prof||'',socio_id:b.socio||'',quadras:b.courts,data:b.date||'',dias_semana:b.dows||null,vigencia_inicio:b.de||'',vigencia_fim:b.ate||'',hora_inicio:b.ini,hora_fim:b.fim,motivo:b.motivo||''};
+  const p={tipo:b.tipo,professor_id:b.prof||'',professor_nome:b.profNome||'',socio_id:b.socio||'',quadras:b.courts,data:b.date||'',dias_semana:b.dows||null,vigencia_inicio:b.de||'',vigencia_fim:b.ate||'',hora_inicio:b.ini,hora_fim:b.fim,motivo:b.motivo||''};
   const send=async conf=>{const {data,error}=await sb.rpc('criar_bloqueio',{p,p_confirmar:conf});if(error){toast(msgErr(error));return null}return data};
-  const done=async r=>{close();await load();toast((b.tipo==='fixa'?'Horário fixo criado':b.tipo==='aula'?'Aula fixa criada':'Bloqueio criado')+(r.cancelados?` · ${r.cancelados} reserva(s) cancelada(s).`:'.'))};
+  const done=async r=>{close();await load();toast((b.tipo==='fixa'?'Horário fixo criado':b.tipo==='aula'?'Aula fixa criada':b.tipo==='evento'?'Evento criado':'Bloqueio criado')+(r.cancelados?` · ${r.cancelados} reserva(s) cancelada(s).`:'.'))};
   const r=await send(false);if(!r)return;
   if(!r.pendente)return done(r);
   const hit=r.conflitos||[];
-  dlg('Reservas afetadas',`<p style="margin:0">${b.tipo==='fixa'?'Este horário fixo':b.tipo==='aula'?'Esta aula':'Este bloqueio'} atinge ${hit.length} reserva(s) já confirmada(s), que serão canceladas:</p><ul style="margin:0;padding-left:18px">${hit.map(k=>`<li>${fmtD(k.data)} ${esc(k.hora)} · ${esc(k.quadra)} · ${esc(k.titular)}</li>`).join('')}</ul>`,'<button class="btn dan" id="ok">Salvar e cancelar essas reservas</button>',()=>{$('#ok').onclick=async()=>{const r2=await send(true);if(r2)done(r2)}});
+  dlg('Reservas afetadas',`<p style="margin:0">${b.tipo==='fixa'?'Este horário fixo':b.tipo==='aula'?'Esta aula':b.tipo==='evento'?'Este evento':'Este bloqueio'} atinge ${hit.length} reserva(s) já confirmada(s), que serão canceladas:</p><ul style="margin:0;padding-left:18px">${hit.map(k=>`<li>${fmtD(k.data)} ${esc(k.hora)} · ${esc(k.quadra)} · ${esc(k.titular)}</li>`).join('')}</ul>`,'<button class="btn dan" id="ok">Salvar e cancelar essas reservas</button>',()=>{$('#ok').onclick=async()=>{const r2=await send(true);if(r2)done(r2)}});
 }
 function admRes(){
   const ap=$('#ap'),list=S.bookings.filter(b=>b.status==='ativa'?b.date>=TODAY:(b.cxDia||b.date)>=TODAY&&b.date>=TODAY).sort((a,b)=>(a.date+a.slot+a.court).localeCompare(b.date+b.slot+b.court));
@@ -739,10 +747,11 @@ function agendaPage(P,date){
   S.courts.forEach((c,i)=>{const x=M+tw+i*cw;P.col(...LINE,true);P.line(x,Y(OPEN),x,Y(CLOSE))});P.line(W-M,Y(OPEN),W-M,Y(CLOSE));
   const hatch=(x,y,w,h,rgb)=>{P.clip(x,y,w,h);P.col(...rgb,true);P.lw(0.25);for(let k=-h;k<w;k+=2.2)P.line(x+k,y+h,x+k+h,y);P.unclip()};
   const box=(x,y,w,h,kind,lines)=>{
-    const fills={free:[255,255,255],booked:[226,234,248],fixa:[226,242,233],aula:[251,228,225],manut:[240,242,246],clima:[226,236,250],pre:[246,247,250]};
+    const fills={free:[255,255,255],booked:[226,234,248],fixa:[226,242,233],aula:[251,228,225],evento:[238,230,248],manut:[240,242,246],clima:[226,236,250],pre:[246,247,250]};
     P.col(...(fills[kind]||fills.free));P.col(...(kind==='free'?[150,165,195]:LINE),true);P.lw(kind==='free'?0.3:0.2);P.rect(x,y,w,h,'B');
     if(kind==='manut')hatch(x,y,w,h,[200,205,214]);if(kind==='clima')hatch(x,y,w,h,[160,190,232]);
     if(kind==='aula'){P.col(...RED);P.rect(x,y,1.1,h)}
+    if(kind==='evento'){P.col(122,79,181);P.rect(x,y,1.1,h)}
     if(kind==='booked'){P.col(...BLUE);P.rect(x,y,1.1,h)}
     if(kind==='fixa'){P.col(30,122,79);P.rect(x,y,1.1,h)}
     let ty=y+3.1;lines.forEach(([s,sz,b,clr])=>{if(ty>y+h-0.6)return;P.col(...(clr||INK));P.text(P.fit(s,w-4,sz,b),x+2.2,ty,sz,b);ty+=sz*0.4+0.5});
@@ -753,7 +762,7 @@ function agendaPage(P,date){
     if(z0>OPEN){const bl=blockAt(date,c.id,OPEN,z0);box(x,Y(OPEN)+0.3,w,Y(z0)-Y(OPEN)-0.6,bl?bl.tipo:'pre',[[`${z0-OPEN>30?'06:00 - '+hm(z0)+'  ':''}${bl?blkLabel(bl):'Sem marcação'}`,6.5,false,MUT]])}
     slotsOf(c).forEach(s=>{const a=mins(s),bl=blockAt(date,c.id,a,a+DUR),bk=bookingAt(date,c.id,s),y=Y(a)+0.3,h=Y(a+DUR)-Y(a)-0.6,L=[[`${s} - ${hm(a+DUR)}`,8,true]];
       let kind='free';
-      if(bl){kind=bl.tipo;L[0][0]+='  '+blkLabel(bl);if(bl.tipo==='aula')L[0][3]=RED;if(bl.tipo==='fixa')L[0][3]=[30,122,79];if(bl.tipo==='fixa'){if(bl.ini!==s||bl.fim!==hm(a+DUR))L.push([`Horário fixo ${bl.ini}-${bl.fim}`,7,false,MUT])}else if(bl.tipo!=='aula'&&bl.motivo)L.push([bl.motivo,7,false,MUT])}
+      if(bl){kind=bl.tipo;L[0][0]+='  '+blkLabel(bl);if(bl.tipo==='aula')L[0][3]=RED;if(bl.tipo==='evento')L[0][3]=[122,79,181];if(bl.tipo==='fixa')L[0][3]=[30,122,79];if(bl.tipo==='fixa'){if(bl.ini!==s||bl.fim!==hm(a+DUR))L.push([`Horário fixo ${bl.ini}-${bl.fim}`,7,false,MUT])}else if(bl.tipo!=='aula'&&bl.motivo)L.push([bl.motivo,7,false,MUT])}
       else if(bk){kind='booked';
         if(!S.me)L.push(['Reservada',7.5,false,MUT]);
         else{L[0][0]+=' · '+bk.tipo;const ps=bk.players;
@@ -765,10 +774,10 @@ function agendaPage(P,date){
   });
   // rodapé
   const fy=201;let lx=M;
-  [['Livre',[255,255,255],'free'],['Reservada',[226,234,248]],['Horário fixo',[226,242,233]],['Aula',[251,228,225]],['Manutenção',[240,242,246],'manut'],['Chuva / clima',[226,236,250],'clima']].forEach(([t,c,k])=>{
+  [['Livre',[255,255,255],'free'],['Reservada',[226,234,248]],['Horário fixo',[226,242,233]],['Aula',[251,228,225]],['Evento',[238,230,248]],['Manutenção',[240,242,246],'manut'],['Chuva / clima',[226,236,250],'clima']].forEach(([t,c,k])=>{
     P.col(...c);P.col(...(k==='free'?[150,165,195]:LINE),true);P.lw(0.2);P.rect(lx,fy-2.5,3.2,3.2,'B');if(k==='manut')hatch(lx,fy-2.5,3.2,3.2,[200,205,214]);if(k==='clima')hatch(lx,fy-2.5,3.2,3.2,[160,190,232]);
-    P.col(...INK);P.text(t,lx+4.4,fy,7);lx+=P.w(t,7)+10});
-  P.col(...MUT);P.text('Agenda sujeita a alterações por clima e manutenção. Confira sempre no sistema de reservas.',lx+4,fy,6.8);
+    P.col(...INK);P.text(t,lx+4.4,fy,7);lx+=P.w(t,7)+8});
+  P.col(...MUT);P.text('Sujeita a alterações por clima, manutenção e eventos. Confira sempre no site.',lx+2,fy,6.8);
   P.text('Reserva de Quadras de Tênis · LTC',W-M,fy,6.8,true,'right');
 }
 let DL=true;

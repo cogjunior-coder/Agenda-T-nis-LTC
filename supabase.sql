@@ -132,7 +132,7 @@ create index if not exists reserva_jogadores_socio_idx on public.reserva_jogador
 
 create table if not exists public.bloqueios (
   id               uuid primary key default gen_random_uuid(),
-  tipo             text not null,   -- fixa = horário fixo de sócios (ex.: grupo "Quinto Set") · aula · manut · clima
+  tipo             text not null,   -- fixa = horário fixo de sócios (ex.: grupo "Quinto Set") · aula · evento · manut · clima
   professor_id     uuid references public.socios(id) on delete set null,
   socio_id         uuid references public.socios(id) on delete cascade,  -- titular do horário fixo
   quadras          text[] not null,
@@ -153,7 +153,9 @@ create table if not exists public.bloqueios (
 -- Horários fixos (sócios com vaga garantida) — também converte bancos da versão anterior
 alter table public.bloqueios add column if not exists socio_id uuid references public.socios(id) on delete cascade;
 alter table public.bloqueios drop constraint if exists bloqueios_tipo_check;
-alter table public.bloqueios add constraint bloqueios_tipo_check check (tipo in ('fixa','aula','manut','clima'));
+alter table public.bloqueios add constraint bloqueios_tipo_check check (tipo in ('fixa','aula','evento','manut','clima'));
+-- Professor de aula que não tem cadastro no site: o nome fica escrito aqui
+alter table public.bloqueios add column if not exists professor_nome text;
 alter table public.bloqueios drop constraint if exists bloqueios_fixa_check;
 alter table public.bloqueios add constraint bloqueios_fixa_check
   check (tipo <> 'fixa' or (dias_semana is not null and length(btrim(coalesce(motivo, ''))) > 0)) not valid;
@@ -450,9 +452,13 @@ begin
       raise exception 'O horário fixo precisa ter os dias da semana.';
     end if;
   end if;
-  insert into public.bloqueios (tipo, professor_id, socio_id, quadras, data, dias_semana, vigencia_inicio, vigencia_fim,
+  if p ->> 'tipo' = 'evento' and length(btrim(coalesce(p ->> 'motivo', ''))) = 0 then
+    raise exception 'Escreva qual é o evento (ex.: Torneio de Verão).';
+  end if;
+  insert into public.bloqueios (tipo, professor_id, professor_nome, socio_id, quadras, data, dias_semana, vigencia_inicio, vigencia_fim,
                                 hora_inicio, hora_fim, motivo, criado_por)
-  values (p ->> 'tipo', nullif(p ->> 'professor_id', '')::uuid, nullif(p ->> 'socio_id', '')::uuid,
+  values (p ->> 'tipo', nullif(p ->> 'professor_id', '')::uuid, nullif(left(btrim(coalesce(p ->> 'professor_nome', '')), 80), ''),
+          nullif(p ->> 'socio_id', '')::uuid,
           array(select jsonb_array_elements_text(p -> 'quadras')),
           nullif(p ->> 'data', '')::date,
           case when p ? 'dias_semana' and jsonb_typeof(p -> 'dias_semana') = 'array'
@@ -495,10 +501,10 @@ begin
     return jsonb_build_object('pendente', true, 'conflitos', lista);
   end if;
 
-  rotulo := case b.tipo when 'fixa' then 'Horário fixo' when 'aula' then 'Aula' when 'manut' then 'Manutenção' else 'Chuva / clima' end;
+  rotulo := case b.tipo when 'fixa' then 'Horário fixo' when 'aula' then 'Aula' when 'evento' then 'Evento' when 'manut' then 'Manutenção' else 'Chuva / clima' end;
   update public.reservas set status = 'cancelada', cancelado_em = now(),
          cancelado_por = b.criado_por,
-         motivo = 'Cancelada por bloqueio: ' || rotulo || coalesce(' (' || case when b.tipo in ('fixa','manut','clima') then b.motivo end || ')', '')
+         motivo = 'Cancelada por bloqueio: ' || rotulo || coalesce(' (' || case when b.tipo in ('fixa','evento','manut','clima') then b.motivo end || ')', '')
    where id in (select (x ->> 'id')::uuid from jsonb_array_elements(lista) x);
   return jsonb_build_object('pendente', false, 'id', b.id, 'cancelados', n);
 end $$;
