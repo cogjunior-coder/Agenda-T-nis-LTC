@@ -126,6 +126,9 @@ async function load(quiet){
         if(meRow){const i=members.findIndex(m=>m.id===meRow.id);const mine={id:meRow.id,nome:meRow.nome,mat:meRow.cpf,email:meRow.email,papel:meRow.perfil,adimp:meRow.adimplente,ativa:true,bloqAte:meRow.bloqueado_ate?Date.parse(meRow.bloqueado_ate):null,bloqRef:meRow.bloqueio_reserva,bloqMot:meRow.bloqueio_motivo||''};if(i>=0)members[i]=mine;else members.push(mine)}
       }
     }
+    S.msgs=[];
+    if(meRow){const mg=await sb.from('mensagens').select('*').order('criada_em',{ascending:false}).limit(500);
+      if(!mg.error)S.msgs=mg.data.map(m=>({id:m.id,socio:m.socio_id,tipo:m.tipo,assunto:m.assunto,texto:m.texto,em:Date.parse(m.criada_em),dec:m.decisao,resp:m.resposta||'',respEm:m.respondida_em?Date.parse(m.respondida_em):null,respPor:m.respondida_por}))}
     S.members=members;S.me=meRow?meRow.id:null;S.uid=uid;
     S.bookings=rs.data.map(r=>{const js=(r.reserva_jogadores||[]).slice().sort((a,b)=>a.posicao-b.posicao);const tel={};
       const players=js.length?js.map(j=>{if(j.socio_id)return j.socio_id;const k='g:'+j.convidado_nome;tel[k]=j.convidado_tel||'';return k}):[r.titular_id];
@@ -218,7 +221,8 @@ function drawWho(){
   const u=me();
   const pc=u&&u.papel!=='professor'?pendCI(u.id).length:0;
   $('#who').innerHTML=(u?`<button id="sw">${esc(u.nome)}<small>${u.papel==='admin'?'Administrador':u.papel==='professor'?'Professor':'Sócio'} · ${u.adimp?'adimplente':'inadimplente'} · trocar</small></button>`:`<button id="sw">Entrar<small>sócios cadastrados</small></button>`);
-  $('#navAdm').style.display=isAdm()?'':'none';
+  $('#navAdm').style.display=isAdm()?'':'none';$('#navDuv').style.display=isAdm()?'none':'';
+  {const n=isAdm()?(S.msgs||[]).filter(m=>!m.resp).length:0;$('#navAdm').innerHTML='Administração'+(n?`<span class="badge" aria-label="${n} sem resposta">${n}</span>`:'')}
 }
 let ciFocus=false;
 $('#who').addEventListener('click',e=>{if(e.target.closest('#sw'))loginDlg();});
@@ -423,14 +427,75 @@ function drawMine(){
   $('#view').querySelectorAll('[data-cx]').forEach(b=>b.onclick=()=>cancelDlg(S.bookings.find(x=>x.id===b.dataset.cx)));
 }
 
+
+/* ---------- dúvidas e sugestões ---------- */
+const ASSUNTOS=['Criar conta e entrar','Senha e acesso','Como reservar','Abertura da agenda e horários','Cancelar reserva','Duplas e convidados','Um jogo por dia','Bloqueio e situação no clube','Chuva e quadras fechadas','Horários fixos, aulas e eventos','Notificações no celular','Atalho na tela de início','Previsão do tempo','Regras de uso das quadras','Outro assunto'];
+const msgTipo=t=>t==='duvida'?'Dúvida':'Sugestão';
+const msgDec=m=>m.resp?`<span class="tag ${m.dec==='aceita'?'ok':'bad'}">${m.dec==='aceita'?'Aceita':'Negada'}</span>`:'<span class="tag mut">Aguardando resposta</span>';
+const msgResp=m=>m.resp?`<div class="msg ${m.dec==='aceita'?'ok':'bad'}" style="margin:8px 0 0"><b>Resposta da administração</b> <span class="sub" style="margin:0">· ${fmtT(m.respEm)}</span><br>${esc(m.resp).replace(/\n/g,'<br>')}</div>`:'';
+function drawDuv(){
+  if(isAdm()){admTab='duv';location.hash='admin';return}
+  const u=me();
+  let h=`<div class="head"><div><h2>Dúvidas e sugestões</h2><p class="sub">A marcação on-line é novidade para todos. Mande a sua dúvida ou sugestão: a administração responde por aqui${u?'':'.'}${u?' e você recebe o aviso no celular, se tiver ativado as notificações.':''}</p></div></div>`;
+  if(!u){$('#view').innerHTML=h+`<div class="card empty">Entre com a sua conta para enviar dúvidas e sugestões.<br><br><button class="btn pri" id="lg">Entrar</button></div>`;$('#lg').onclick=loginDlg;return}
+  let tipo='duvida';
+  h+=`<div class="card"><div class="fg">
+    <div class="f" style="grid-column:1/-1"><span>Tipo</span><div class="seg" role="radiogroup" aria-label="Tipo de mensagem" id="mt"><button type="button" role="radio" data-t="duvida" aria-checked="true">Dúvida</button><button type="button" role="radio" data-t="sugestao" aria-checked="false">Sugestão</button></div></div>
+    <label class="f" style="grid-column:1/-1">Assunto<select id="ma"><option value="">Escolha o assunto…</option>${ASSUNTOS.map(a=>`<option>${esc(a)}</option>`).join('')}</select></label>
+    <label class="f" style="grid-column:1/-1">Mensagem<textarea id="mx" rows="5" maxlength="1500" placeholder="Escreva aqui a sua dúvida ou sugestão."></textarea><small class="sub" id="mc" style="margin:2px 0 0">0 / 1.500</small></label></div>
+    <div class="err" id="me" role="alert" hidden></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:10px"><button class="btn pri" id="ms">Enviar</button></div></div>`;
+  const mine=(S.msgs||[]).filter(m=>m.socio===u.id);
+  h+=`<h3 style="margin:22px 0 10px">Suas mensagens</h3>`+(mine.length?'<div class="list">'+mine.map(m=>`<div class="it" style="align-items:flex-start"><div class="grow"><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="tag info">${msgTipo(m.tipo)}</span><b>${esc(m.assunto)}</b>${msgDec(m)}</div><span class="sub" style="margin:2px 0 0">${fmtT(m.em)}</span><p style="margin:6px 0 0;white-space:pre-wrap">${esc(m.texto)}</p>${msgResp(m)}</div></div>`).join('')+'</div>':'<div class="card empty">Você ainda não enviou nenhuma mensagem.</div>');
+  $('#view').innerHTML=h;
+  $('#mt').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;tipo=b.dataset.t;$('#mt').querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-checked',x===b));$('#mx').placeholder=tipo==='duvida'?'Escreva aqui a sua dúvida.':'Escreva aqui a sua sugestão.'};
+  $('#mx').oninput=()=>{$('#mc').textContent=$('#mx').value.length.toLocaleString('pt-BR')+' / 1.500'};
+  $('#ms').onclick=async()=>{const fail=t=>{$('#me').textContent=t;$('#me').hidden=false};$('#me').hidden=true;
+    if(!$('#ma').value)return fail('Escolha o assunto.');if($('#mx').value.trim().length<5)return fail('Escreva a sua mensagem.');
+    $('#ms').disabled=true;const {error}=await sb.rpc('enviar_mensagem',{p_tipo:tipo,p_assunto:$('#ma').value,p_texto:$('#mx').value});$('#ms').disabled=false;
+    if(error)return fail(msgErr(error));await load();toast((tipo==='duvida'?'Dúvida':'Sugestão')+' enviada. A administração vai responder por aqui.')};
+}
+let duvFiltro='abertas';
+function admDuv(){
+  const ap=$('#ap'),all=S.msgs||[],ab=all.filter(m=>!m.resp),rp=all.filter(m=>m.resp);
+  const list=duvFiltro==='abertas'?ab.slice().reverse():duvFiltro==='respondidas'?rp:all;
+  const nome=id=>M(id)?.nome||'Sócio removido';
+  const item=m=>`<div class="it" style="align-items:flex-start" data-m="${m.id}"><div class="grow">
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="tag info">${msgTipo(m.tipo)}</span><b>${esc(m.assunto)}</b>${msgDec(m)}</div>
+    <span class="sub" style="margin:2px 0 0">${esc(nome(m.socio))} · ${fmtT(m.em)}</span>
+    <p style="margin:6px 0 0;white-space:pre-wrap">${esc(m.texto)}</p>
+    ${m.resp?msgResp(m)+`<div style="margin-top:8px"><button class="btn sm" data-ed="${m.id}">Editar resposta</button></div>`:formResp(m)}</div></div>`;
+  ap.innerHTML=`<p class="sub" style="margin:0 0 10px">Toda mensagem precisa de resposta, marcada como <b>Aceita</b> ou <b>Negada</b>. O sócio vê a resposta em Dúvidas e sugestões e recebe o aviso no celular.</p>
+   <div class="seg" role="tablist" id="df" style="margin-bottom:12px">${[['abertas',`Sem resposta (${ab.length})`],['respondidas',`Respondidas (${rp.length})`],['todas','Todas']].map(([k,l])=>`<button type="button" data-f="${k}" aria-pressed="${duvFiltro===k}">${l}</button>`).join('')}</div>
+   ${list.length?'<div class="list">'+list.map(item).join('')+'</div>':`<div class="card empty">${duvFiltro==='abertas'?'Nenhuma mensagem esperando resposta.':'Nenhuma mensagem.'}</div>`}`;
+  $('#df').onclick=e=>{const b=e.target.closest('[data-f]');if(b){duvFiltro=b.dataset.f;admDuv()}};
+  ap.querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>{const m=all.find(x=>x.id===b.dataset.ed);const box=b.closest('.grow');box.querySelector('.msg').remove();b.parentElement.outerHTML=formResp(m);bindResp(ap)});
+  bindResp(ap);
+}
+function formResp(m){
+  return `<div class="rf" data-id="${m.id}" style="margin-top:10px;display:flex;flex-direction:column;gap:8px">
+    <div class="seg" role="radiogroup" aria-label="Decisão" style="align-self:flex-start"><button type="button" role="radio" data-d="aceita" aria-checked="${m.dec==='aceita'}">Aceita</button><button type="button" role="radio" data-d="negada" aria-checked="${m.dec==='negada'}">Negada</button></div>
+    <textarea rows="3" maxlength="1500" placeholder="Resposta (obrigatória)" aria-label="Resposta">${esc(m.resp||'')}</textarea>
+    <div class="err" role="alert" hidden></div>
+    <div><button class="btn pri sm" data-rsp>${m.resp?'Salvar resposta':'Responder'}</button></div></div>`}
+function bindResp(ap){
+  ap.querySelectorAll('.rf').forEach(f=>{if(f.dataset.b)return;f.dataset.b=1;
+    f.querySelector('.seg').onclick=e=>{const b=e.target.closest('[data-d]');if(!b)return;f.querySelectorAll('[data-d]').forEach(x=>x.setAttribute('aria-checked',x===b))};
+    f.querySelector('[data-rsp]').onclick=async()=>{const er=f.querySelector('.err'),fail=t=>{er.textContent=t;er.hidden=false};er.hidden=true;
+      const d=f.querySelector('[data-d][aria-checked="true"]')?.dataset.d,r=f.querySelector('textarea').value.trim();
+      if(!d)return fail('Marque Aceita ou Negada.');if(r.length<2)return fail('Escreva a resposta: ela é obrigatória.');
+      const bt=f.querySelector('[data-rsp]');bt.disabled=true;const {error}=await sb.rpc('responder_mensagem',{p_id:f.dataset.id,p_decisao:d,p_resposta:r});bt.disabled=false;
+      if(error)return fail(msgErr(error));await load();toast('Resposta enviada.')}})}
+
 /* ---------- administração ---------- */
 function drawAdmin(){
   if(!isAdm()){location.hash='agenda';return}
-  const T=[['pre','Pré-cadastro'],['blq','Bloqueios'],['res','Reservas'],['avs','Avisos'],['reg','Regras e grade']];
+  const nAb=(S.msgs||[]).filter(m=>!m.resp).length;
+  const T=[['pre','Pré-cadastro'],['blq','Bloqueios'],['res','Reservas'],['duv','Dúvidas e sugestões'+(nAb?` (${nAb})`:'')],['avs','Avisos'],['reg','Regras e grade']];
   let h=`<div class="head"><div><h2>Administração</h2><p class="sub">Pré-cadastro de sócios, situação financeira, bloqueios de quadra e regras de marcação.</p></div></div><div class="tabs" role="tablist">${T.map(([k,l])=>`<button role="tab" data-tab="${k}" aria-selected="${admTab===k}">${l}</button>`).join('')}</div><div id="ap"></div>`;
   $('#view').innerHTML=h;
   $('#view').querySelector('.tabs').onclick=e=>{const b=e.target.closest('[data-tab]');if(b){admTab=b.dataset.tab;drawAdmin()}};
-  ({pre:admPre,blq:admBlq,res:admRes,avs:admAvs,reg:admReg})[admTab]();
+  ({pre:admPre,blq:admBlq,res:admRes,duv:admDuv,avs:admAvs,reg:admReg})[admTab]();
 }
 function admAvs(){
   const ap=$('#ap');
@@ -815,7 +880,7 @@ function render(){
   if(!S.ready){$('#view').innerHTML='<div class="card empty">Carregando a agenda…</div>';return}
   const r=(location.hash||'#agenda').slice(1);
   $('#nav').querySelectorAll('a').forEach(a=>{if(a.getAttribute('href')==='#'+r)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
-  if(r==='minhas')drawMine();else if(r==='admin')drawAdmin();else drawAgenda();
+  if(r==='minhas')drawMine();else if(r==='admin')drawAdmin();else if(r==='duvidas')drawDuv();else drawAgenda();
 }
 window.addEventListener('hashchange',render);
 $('#view').addEventListener('click',e=>{

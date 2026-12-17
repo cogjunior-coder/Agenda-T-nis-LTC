@@ -258,6 +258,19 @@ Para aplicar:
 2. **GitHub → Add file → Upload files:** arraste `app.js`, `index.html`, `supabase.sql` e `README.md` → **Commit changes**.
 3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
 
+### Ajuste de 17/12/2026 — aba Dúvidas e sugestões
+
+- **Sócios** (qualquer pessoa com conta): nova aba **Dúvidas**. Escolhem **Dúvida** ou **Sugestão**, um **assunto** da lista e escrevem a mensagem (até 1.500 caracteres, no máximo 10 por dia). Em **Suas mensagens** acompanham a situação: "Aguardando resposta", **Aceita** ou **Negada**, com a resposta da administração.
+- Assuntos da lista: Criar conta e entrar · Senha e acesso · Como reservar · Abertura da agenda e horários · Cancelar reserva · Duplas e convidados · Um jogo por dia · Bloqueio e situação no clube · Chuva e quadras fechadas · Horários fixos, aulas e eventos · Notificações no celular · Atalho na tela de início · Previsão do tempo · Regras de uso das quadras · Outro assunto.
+- **Administração:** nova aba **Administração → Dúvidas e sugestões**. O menu mostra quantas estão sem resposta. Para responder é obrigatório marcar **Aceita** ou **Negada** e escrever a resposta. Dá para corrigir depois, em **Respondidas → Editar resposta**.
+- **Notificações** (se instaladas): os administradores são avisados de cada mensagem nova, e o sócio é avisado quando recebe a resposta.
+- Cada sócio só vê as próprias mensagens; a administração vê todas.
+
+Para aplicar:
+1. **Supabase → SQL Editor → New query:** cole o `supabase.sql` inteiro → **Run**. Nada é apagado: entra a tabela `mensagens`.
+2. **GitHub → Add file → Upload files:** arraste `app.js`, `index.html`, `supabase.sql` e `README.md` → **Commit changes**.
+3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
+
 ## Como atualizar o site no futuro
 
 1. No GitHub, abra o repositório → clique no arquivo → ícone do **lápis** (✏️) para editar, ou **Add file → Upload files** para trocar o arquivo inteiro.

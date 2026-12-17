@@ -672,6 +672,71 @@ drop policy if exists "desbloqueios admin" on public.desbloqueios;
 create policy "desbloqueios admin" on public.desbloqueios for select using (public.is_admin());
 
 -- reservas só são criadas, canceladas e confirmadas pelas funções acima
+-- ---------- Dúvidas e sugestões ----------
+-- Qualquer sócio com conta envia; a administração responde (resposta obrigatória,
+-- marcando Aceita ou Negada). Cada um vê só as próprias mensagens; a administração vê todas.
+create table if not exists public.mensagens (
+  id              uuid primary key default gen_random_uuid(),
+  socio_id        uuid not null references public.socios(id) on delete cascade,
+  tipo            text not null check (tipo in ('duvida','sugestao')),
+  assunto         text not null,
+  texto           text not null,
+  criada_em       timestamptz not null default now(),
+  decisao         text check (decisao in ('aceita','negada')),
+  resposta        text,
+  respondida_em   timestamptz,
+  respondida_por  uuid references public.socios(id) on delete set null
+);
+create index if not exists mensagens_socio on public.mensagens (socio_id, criada_em desc);
+alter table public.mensagens enable row level security;
+drop policy if exists "mensagens: ler" on public.mensagens;
+create policy "mensagens: ler" on public.mensagens for select to authenticated
+  using (public.is_admin() or socio_id in (select id from public.socios where user_id = auth.uid()));
+
+create or replace function public.enviar_mensagem(p_tipo text, p_assunto text, p_texto text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare eu public.socios; nova uuid; a record; t text := btrim(coalesce(p_texto, '')); ass text := btrim(coalesce(p_assunto, ''));
+begin
+  select * into eu from public.socios where user_id = auth.uid();
+  if eu.id is null then raise exception 'Entre com a sua conta para enviar dúvidas e sugestões.'; end if;
+  if p_tipo not in ('duvida','sugestao') then raise exception 'Escolha se é uma dúvida ou uma sugestão.'; end if;
+  if ass = '' then raise exception 'Escolha o assunto.'; end if;
+  if length(t) < 5 then raise exception 'Escreva a sua mensagem.'; end if;
+  if length(t) > 1500 then raise exception 'A mensagem pode ter até 1.500 caracteres.'; end if;
+  if (select count(*) from public.mensagens where socio_id = eu.id and criada_em > now() - interval '1 day') >= 10 then
+    raise exception 'Você já enviou 10 mensagens nas últimas 24 horas. Aguarde as respostas.';
+  end if;
+  insert into public.mensagens (socio_id, tipo, assunto, texto) values (eu.id, p_tipo, left(ass, 80), t) returning id into nova;
+  -- avisa a administração (se as notificações estiverem instaladas)
+  if to_regprocedure('ltc_interno.notif_enfileirar(uuid,text,text,text,text)') is not null then
+    for a in select id from public.socios where perfil = 'admin' and user_id is not null and id <> eu.id loop
+      perform ltc_interno.notif_enfileirar(a.id, case when p_tipo = 'duvida' then 'Nova dúvida' else 'Nova sugestão' end,
+        eu.nome || ' · ' || left(ass, 80), '/#admin', 'msg-' || nova || '-' || a.id);
+    end loop;
+  end if;
+  return nova;
+end $$;
+
+create or replace function public.responder_mensagem(p_id uuid, p_decisao text, p_resposta text) returns void
+language plpgsql security definer set search_path = public as $$
+declare eu public.socios; m public.mensagens; r text := btrim(coalesce(p_resposta, ''));
+begin
+  if not public.is_admin() then raise exception 'Apenas a administração responde.'; end if;
+  if p_decisao not in ('aceita','negada') then raise exception 'Marque Aceita ou Negada.'; end if;
+  if length(r) < 2 then raise exception 'Escreva a resposta: ela é obrigatória.'; end if;
+  if length(r) > 1500 then raise exception 'A resposta pode ter até 1.500 caracteres.'; end if;
+  select * into eu from public.socios where user_id = auth.uid();
+  update public.mensagens set decisao = p_decisao, resposta = r, respondida_em = now(), respondida_por = eu.id
+   where id = p_id returning * into m;
+  if m.id is null then raise exception 'Mensagem não encontrada.'; end if;
+  if to_regprocedure('ltc_interno.notif_enfileirar(uuid,text,text,text,text)') is not null then
+    perform ltc_interno.notif_enfileirar(m.socio_id,
+      case when m.tipo = 'duvida' then 'Sua dúvida foi respondida' else 'Sua sugestão foi respondida' end,
+      m.assunto || ' · ' || case when p_decisao = 'aceita' then 'Aceita' else 'Negada' end || ': ' || left(r, 140),
+      '/#duvidas', 'resp-' || m.id || '-' || extract(epoch from now())::bigint);
+  end if;
+end $$;
+
 -- ---------- Permissões de acesso pelo site ----------
 -- Projetos novos do Supabase não liberam as tabelas automaticamente: liberamos aqui
 -- só o necessário. As regras (RLS) acima continuam decidindo quem vê e altera o quê.
@@ -683,6 +748,10 @@ grant select, insert, update, delete on public.socios to authenticated;
 grant delete on public.bloqueios to authenticated;
 grant select on public.desbloqueios to authenticated;
 grant execute on all functions in schema public to anon, authenticated;
+revoke execute on function public.avisar_chuva(public.bloqueios, text, date) from public, anon, authenticated;  -- uso interno
+grant select on public.mensagens to authenticated;
+revoke insert, update, delete on public.mensagens from anon, authenticated;
+revoke all on public.mensagens from anon;
 
 revoke insert, update, delete on public.reservas, public.reserva_jogadores from anon, authenticated;
 revoke insert, update on public.bloqueios from anon, authenticated;

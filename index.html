@@ -46,6 +46,7 @@ h1,h2,h3{font-family:'Barlow Condensed',Barlow,sans-serif;line-height:1.08;margi
 .nav{display:flex;gap:4px;background:rgba(255,255,255,.12);border-radius:999px;padding:3px}
 .nav a{color:#fff;text-decoration:none;font-weight:600;padding:8px 14px;border-radius:999px;min-height:40px;display:flex;align-items:center;white-space:nowrap}
 .nav a[aria-current=page]{background:#fff;color:var(--brand)}
+.badge{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;margin-left:6px;border-radius:999px;background:var(--red);color:#fff;font-size:12px;font-weight:700}
 .who{display:flex;align-items:center;gap:8px}
 .who button{border:0;background:rgba(255,255,255,.14);color:#fff;border-radius:10px;padding:7px 12px;min-height:42px;cursor:pointer;font-weight:600;text-align:left;line-height:1.15}
 .who small{display:block;font-size:12px;opacity:.85;font-weight:500}
@@ -57,7 +58,7 @@ h1,h2,h3{font-family:'Barlow Condensed',Barlow,sans-serif;line-height:1.08;margi
 <header class="top">
   <img src="logo.png" alt="Lindóia Tênis Clube">
   <div class="brand"><small>Lindóia Tênis Clube</small><strong>Reserva de Quadras de Tênis</strong></div>
-  <nav class="nav" id="nav"><a href="#agenda">Agenda</a><a href="#minhas">Minhas reservas</a><a href="#admin" id="navAdm">Administração</a></nav>
+  <nav class="nav" id="nav"><a href="#agenda">Agenda</a><a href="#minhas">Minhas reservas</a><a href="#duvidas" id="navDuv">Dúvidas</a><a href="#admin" id="navAdm">Administração</a></nav>
   <div class="who" id="who"></div>
 </header>
 <style>
@@ -71,7 +72,7 @@ h2{font-size:clamp(28px,3.4vw,38px)}h3{font-size:20px}
 .seg{display:inline-flex;background:var(--card);border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px}
 .seg button{border:0;background:none;padding:7px 14px;border-radius:999px;cursor:pointer;font-weight:600;min-height:40px;white-space:nowrap;line-height:1.1}
 .seg button small{display:block;font-size:12px;font-weight:500;opacity:.8}
-.seg button[aria-pressed=true]{background:var(--pri);color:#fff}
+.seg button[aria-pressed=true]{background:var(--pri);color:#fff}.seg button[aria-checked=true]{background:var(--pri);color:#fff}
 .seg.many button{padding:7px 10px}@media(max-width:420px){.seg.many button{padding:6px 8px;font-size:14px}}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--line);background:var(--card);border-radius:9px;padding:8px 14px;min-height:44px;cursor:pointer;font-weight:600;white-space:nowrap}
 .btn:hover{border-color:var(--acc)}.btn.pri{background:var(--pri);border-color:var(--pri);color:#fff}.btn.pri:hover{background:var(--brand)}
