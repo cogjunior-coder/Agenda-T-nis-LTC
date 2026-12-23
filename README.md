@@ -271,6 +271,21 @@ Para aplicar:
 2. **GitHub → Add file → Upload files:** arraste `app.js`, `index.html`, `supabase.sql` e `README.md` → **Commit changes**.
 3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
 
+### Ajuste de 23/12/2026 — editar bloqueios
+
+- Em **Administração → Bloqueios**, cada linha da lista **Bloqueios cadastrados** ganhou o botão **Editar**, ao lado de Remover/Encerrar.
+- O formulário abre preenchido com o bloqueio. Dá para mudar tipo, professor (inclusive para um nome escrito), horário, quadras, data ou dias da semana, vigência e descrição/motivo. Depois clique em **Salvar alterações**, ou em **Cancelar edição** para desistir.
+- As mesmas regras de criar valem ao editar:
+  - Se a mudança atingir reservas já feitas, o site mostra a lista e só grava depois da confirmação. As reservas atingidas são canceladas e os jogadores, avisados.
+  - Não deixa sobrepor dois horários fixos ou aulas na mesma quadra e horário.
+- Datas já liberadas (por exemplo, "Cancelar só ter 15/12") continuam liberadas.
+- **Chuva:** ao encurtar ou tirar uma quadra do fechamento, as reservas que saíram voltam a valer e os jogadores recebem "Quadra reaberta". Ao aumentar, as reservas que entraram ficam suspensas e os jogadores são avisados. Quem já estava suspenso não recebe aviso repetido.
+
+Para aplicar:
+1. **Supabase → SQL Editor → New query:** cole o `supabase.sql` inteiro e clique em **Run**. Nada é apagado: entra a função `editar_bloqueio`.
+2. **GitHub → Add file → Upload files:** arraste `app.js`, `supabase.sql` e `README.md` e clique em **Commit changes**.
+3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
+
 ## Como atualizar o site no futuro
 
 1. No GitHub, abra o repositório → clique no arquivo → ícone do **lápis** (✏️) para editar, ou **Add file → Upload files** para trocar o arquivo inteiro.

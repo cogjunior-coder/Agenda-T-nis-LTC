@@ -282,7 +282,10 @@ grant execute on function public.aplicar_penalidades() to anon, authenticated;
 
 -- Avisa (pelas notificações, se instaladas) os jogadores das reservas que um fechamento de chuva
 -- suspende ou libera. p_tipo: 'susp' ou 'reab'. p_data: só esta data (liberação de um dia).
-create or replace function public.avisar_chuva(b public.bloqueios, p_tipo text, p_data date default null) returns int
+-- p_exceto: ignora as reservas que este outro bloqueio já cobre (usado ao editar um fechamento).
+drop function if exists public.avisar_chuva(public.bloqueios, text, date);
+create or replace function public.avisar_chuva(b public.bloqueios, p_tipo text, p_data date default null,
+                                               p_exceto public.bloqueios default null) returns int
 language plpgsql security definer set search_path = public as $$
 declare r record; j record; n int := 0; d int; outro boolean;
 begin
@@ -294,6 +297,12 @@ begin
               and (p_data is not null or public.bloqueio_cobre(b, x.data))
               and public.minutos(b.hora_inicio) < public.minutos(x.hora_inicio) + d
               and public.minutos(b.hora_fim) > public.minutos(x.hora_inicio) loop
+    if p_exceto.id is not null and p_exceto.tipo = 'clima' and r.quadra_id = any (p_exceto.quadras)
+       and public.bloqueio_cobre(p_exceto, r.data)
+       and public.minutos(p_exceto.hora_inicio) < public.minutos(r.hora_inicio) + d
+       and public.minutos(p_exceto.hora_fim) > public.minutos(r.hora_inicio) then
+      continue;   -- já estava suspensa antes da edição: não repete o aviso
+    end if;
     if p_tipo = 'reab' then   -- continua fechada por outro bloqueio de chuva? então não avisa
       select exists (select 1 from public.bloqueios o where o.id <> b.id and o.tipo = 'clima'
                        and r.quadra_id = any (o.quadras) and public.bloqueio_cobre(o, r.data)
@@ -318,7 +327,7 @@ begin
   end loop;
   return n;
 end $$;
-revoke execute on function public.avisar_chuva(public.bloqueios, text, date) from public, anon, authenticated;
+revoke execute on function public.avisar_chuva(public.bloqueios, text, date, public.bloqueios) from public, anon, authenticated;
 
 -- Fechamento de chuva removido: avisa que as reservas voltaram a valer
 create or replace function public.chuva_removida() returns trigger
@@ -597,6 +606,110 @@ begin
   perform public.avisar_chuva(b, 'reab', p_data) from public.bloqueios b where b.id = p_id and b.tipo = 'clima';
 end $$;
 
+-- Editar um bloqueio já cadastrado (administração). Mesmo funcionamento do criar_bloqueio:
+-- com p_confirmar = false, se a nova versão atingir reservas, nada é gravado e a lista volta para a tela.
+-- As datas já liberadas (exceções) continuam liberadas.
+create or replace function public.editar_bloqueio(p_id uuid, p jsonb, p_confirmar boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare b public.bloqueios; v public.bloqueios; o public.bloqueios; c public.configuracoes; lista jsonb; n int := 0; s int := 0; rotulo text;
+begin
+  if not public.is_admin() then raise exception 'Apenas a administração edita bloqueios.'; end if;
+  select * into v from public.bloqueios where id = p_id for update;
+  if v.id is null then raise exception 'Bloqueio não encontrado. Atualize a página.'; end if;
+  select * into c from public.configuracoes where id = 1;
+  if p ->> 'tipo' = 'fixa' then
+    if length(btrim(coalesce(p ->> 'motivo', ''))) = 0 then
+      raise exception 'Escreva a descrição do horário fixo (ex.: grupo Quinto Set).';
+    end if;
+    if not (p ? 'dias_semana') or jsonb_typeof(p -> 'dias_semana') <> 'array' then
+      raise exception 'O horário fixo precisa ter os dias da semana.';
+    end if;
+  end if;
+  if p ->> 'tipo' = 'evento' and length(btrim(coalesce(p ->> 'motivo', ''))) = 0 then
+    raise exception 'Escreva qual é o evento (ex.: Torneio de Verão).';
+  end if;
+
+  -- nova versão (ainda não gravada)
+  b := v;
+  b.tipo            := p ->> 'tipo';
+  b.professor_id    := nullif(p ->> 'professor_id', '')::uuid;
+  b.professor_nome  := nullif(left(btrim(coalesce(p ->> 'professor_nome', '')), 80), '');
+  b.quadras         := array(select jsonb_array_elements_text(p -> 'quadras'));
+  b.data            := nullif(p ->> 'data', '')::date;
+  b.dias_semana     := case when p ? 'dias_semana' and jsonb_typeof(p -> 'dias_semana') = 'array'
+                            then array(select jsonb_array_elements_text(p -> 'dias_semana'))::int[] end;
+  b.vigencia_inicio := nullif(p ->> 'vigencia_inicio', '')::date;
+  b.vigencia_fim    := nullif(p ->> 'vigencia_fim', '')::date;
+  b.hora_inicio     := (p ->> 'hora_inicio')::time;
+  b.hora_fim        := (p ->> 'hora_fim')::time;
+  b.motivo          := nullif(btrim(coalesce(p ->> 'motivo', '')), '');
+  if b.tipo not in ('fixa','aula','evento','manut','clima') then raise exception 'Tipo de bloqueio inválido.'; end if;
+  if coalesce(array_length(b.quadras, 1), 0) = 0 then raise exception 'Escolha ao menos uma quadra.'; end if;
+  if b.hora_fim <= b.hora_inicio then raise exception 'O horário final precisa ser depois do inicial.'; end if;
+  if (b.data is null) = (b.dias_semana is null) then raise exception 'Informe a data ou os dias da semana.'; end if;
+  if b.data is not null then b.excecoes := '{}'; end if;
+
+  -- não deixa sobrepor dois horários fixos/aulas recorrentes na mesma quadra
+  if b.tipo in ('fixa','aula') and b.dias_semana is not null then
+    select * into o from public.bloqueios x
+     where x.id <> b.id and x.tipo in ('fixa','aula') and x.dias_semana is not null
+       and x.quadras && b.quadras and x.dias_semana && b.dias_semana
+       and x.hora_inicio < b.hora_fim and x.hora_fim > b.hora_inicio
+       and (x.vigencia_fim is null or b.vigencia_inicio is null or x.vigencia_fim >= b.vigencia_inicio)
+       and (b.vigencia_fim is null or x.vigencia_inicio is null or b.vigencia_fim >= x.vigencia_inicio)
+     limit 1;
+    if o.id is not null then
+      raise exception 'Já existe % nesse dia e horário (%–%). Remova ou ajuste o existente antes.',
+        case o.tipo when 'fixa' then 'o horário fixo "' || coalesce(o.motivo, '') || '"' else 'aula' end,
+        to_char(o.hora_inicio, 'HH24:MI'), to_char(o.hora_fim, 'HH24:MI');
+    end if;
+  end if;
+
+  -- reservas que a nova versão atinge (chuva não cancela: suspende)
+  lista := '[]'::jsonb;
+  if b.tipo <> 'clima' then
+    select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'data', r.data, 'quadra', r.quadra_id,
+             'hora', to_char(r.hora_inicio, 'HH24:MI'), 'titular', t.nome) order by r.data, r.hora_inicio), '[]'::jsonb),
+           count(*)
+      into lista, n
+      from public.reservas r join public.socios t on t.id = r.titular_id
+     where r.status = 'ativa' and r.quadra_id = any (b.quadras)
+       and r.data + r.hora_inicio > public.agora_local()
+       and public.bloqueio_cobre(b, r.data)
+       and public.minutos(b.hora_inicio) < public.minutos(r.hora_inicio) + c.duracao_min
+       and public.minutos(b.hora_fim) > public.minutos(r.hora_inicio);
+    if n > 0 and not p_confirmar then
+      return jsonb_build_object('pendente', true, 'conflitos', lista);
+    end if;
+  end if;
+
+  update public.bloqueios
+     set tipo = b.tipo, professor_id = b.professor_id, professor_nome = b.professor_nome, quadras = b.quadras,
+         data = b.data, dias_semana = b.dias_semana, vigencia_inicio = b.vigencia_inicio, vigencia_fim = b.vigencia_fim,
+         hora_inicio = b.hora_inicio, hora_fim = b.hora_fim, motivo = b.motivo, excecoes = b.excecoes
+   where id = b.id;
+
+  if n > 0 then
+    rotulo := case b.tipo when 'fixa' then 'Horário fixo' when 'aula' then 'Aula' when 'evento' then 'Evento' else 'Manutenção' end;
+    update public.reservas set status = 'cancelada', cancelado_em = now(),
+           cancelado_por = (select id from public.socios where user_id = auth.uid()),
+           motivo = 'Cancelada por bloqueio: ' || rotulo || coalesce(' (' || case when b.tipo in ('fixa','evento','manut') then b.motivo end || ')', '')
+     where id in (select (x ->> 'id')::uuid from jsonb_array_elements(lista) x);
+  end if;
+
+  -- Chuva: avisa quem saiu do fechamento (voltou a valer) e quem entrou (suspensa)
+  if v.tipo = 'clima' then
+    o := v; o.id := gen_random_uuid();   -- outro id: assim a versão nova conta como "ainda fechada"
+    perform public.avisar_chuva(o, 'reab');
+  end if;
+  if b.tipo = 'clima' then   -- avisa só quem entrou agora no fechamento
+    o := b; o.id := gen_random_uuid();
+    s := public.avisar_chuva(o, 'susp', null, case when v.tipo = 'clima' then v end);
+  end if;
+
+  return jsonb_build_object('pendente', false, 'id', b.id, 'cancelados', n, 'suspensas', s);
+end $$;
+
 -- ---------- Desbloqueio antecipado (administração, com comprovação) ----------
 -- Bloqueio de reservas aplicado pela administração (dias definidos em Regras: padrão 7)
 create or replace function public.bloquear_socio(p_socio uuid, p_motivo text) returns timestamptz
@@ -748,7 +861,7 @@ grant select, insert, update, delete on public.socios to authenticated;
 grant delete on public.bloqueios to authenticated;
 grant select on public.desbloqueios to authenticated;
 grant execute on all functions in schema public to anon, authenticated;
-revoke execute on function public.avisar_chuva(public.bloqueios, text, date) from public, anon, authenticated;  -- uso interno
+revoke execute on function public.avisar_chuva(public.bloqueios, text, date, public.bloqueios) from public, anon, authenticated;  -- uso interno
 grant select on public.mensagens to authenticated;
 revoke insert, update, delete on public.mensagens from anon, authenticated;
 revoke all on public.mensagens from anon;

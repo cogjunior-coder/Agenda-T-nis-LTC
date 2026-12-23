@@ -28,7 +28,7 @@ const sb=(window.supabase&&CFG.supabaseUrl&&CFG.supabaseAnonKey&&!/COLE_AQUI/.te
 // ---------- Notificações no celular ----------
 // Depois de uma ação que gera notificação, pede ao servidor para enviar já (sem esperar o minuto do agendador).
 async function poke(){try{const {data}=await sb.auth.getSession();const t=data&&data.session&&data.session.access_token;if(t)fetch('/api/tick',{method:'POST',headers:{Authorization:'Bearer '+t}}).catch(()=>{})}catch(e){}}
-if(sb){const _rpc=sb.rpc.bind(sb),MUTA=['criar_reserva','cancelar_reserva','bloquear_socio','criar_bloqueio','liberar_data_bloqueio','desbloquear_socio','enviar_aviso','notificacao_teste'];
+if(sb){const _rpc=sb.rpc.bind(sb),MUTA=['criar_reserva','cancelar_reserva','bloquear_socio','criar_bloqueio','editar_bloqueio','liberar_data_bloqueio','desbloquear_socio','enviar_aviso','notificacao_teste'];
   sb.rpc=(fn,args,opts)=>MUTA.includes(fn)?Promise.resolve(_rpc(fn,args,opts)).then(r=>{if(r&&!r.error)poke();return r}):_rpc(fn,args,opts)}
 const PUSH={
   ok:()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window,
@@ -646,8 +646,8 @@ function prefillBlock(cid,slot){pre={cid,slot};admBlq()}
 function admBlq(){
   const ap=$('#ap'),profs=S.members.filter(m=>m.papel==='professor');
   const tOpt=(sel)=>TIMES.map(t=>`<option ${t===sel?'selected':''}>${t}</option>`).join('');
-  const p=pre||{};pre=null;
-  ap.innerHTML=`<div class="grid2"><div class="card"><h3>Horário fixo, aula ou bloqueio</h3><div class="fg" style="margin-top:10px">
+  const p=pre||{};pre=null;const ed=p.edit||null;
+  ap.innerHTML=`<div class="grid2"><div class="card" id="bcard" style="scroll-margin-top:110px${ed?';outline:2px solid var(--pri);outline-offset:2px':''}"><h3>${ed?'Editar '+{fixa:'horário fixo',aula:'aula fixa',evento:'evento',manut:'manutenção',clima:'fechamento por chuva'}[ed.tipo]:'Horário fixo, aula ou bloqueio'}</h3>${ed?'<p class="sub" style="margin:4px 0 0">Altere o que precisar e clique em <b>Salvar alterações</b>. Datas já liberadas continuam liberadas.</p>':''}<div class="fg" style="margin-top:10px">
   <label class="f">Tipo<select id="bt"><option value="fixa">Horário fixo de sócios</option><option value="aula">Aula fixa (professor)</option><option value="evento">Evento (torneio, festa…)</option><option value="manut">Manutenção</option><option value="clima">Condição climática</option></select></label>
   <label class="f" id="bpw">Professor<select id="bp">${profs.map(m=>`<option value="${m.id}">${esc(m.nome)}</option>`).join('')}<option value="__n">Outro (escrever o nome)</option></select></label>
   <label class="f" id="bpnw">Nome do professor<input id="bpn" maxlength="80" placeholder="Ex.: Prof. Marcos Lima"></label>
@@ -657,12 +657,12 @@ function admBlq(){
   <div id="bwd" class="fg" style="margin-top:10px"><label class="f">Data<input type="date" id="bd" value="${day}"></label></div>
   <div id="bwr" hidden style="margin-top:10px"><div class="chips" id="bdw">${[1,2,3,4,5,6,0].map(d=>`<label><input type="checkbox" value="${d}">${DOW[d]}</label>`).join('')}</div><div class="fg" style="margin-top:10px"><label class="f">A partir de<input type="date" id="bde" value="${TODAY}"></label><label class="f">Até (opcional)<input type="date" id="bae"></label></div></div>
   <label class="f" style="margin-top:10px"><span id="bml">Motivo / observação</span><input id="bm" placeholder="Ex.: troca da rede, quadra encharcada"></label>
-  <div class="err" id="be" hidden style="margin-top:10px"></div><button class="btn pri" id="bsv" style="margin-top:12px">Salvar</button>
+  <div class="err" id="be" hidden style="margin-top:10px"></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn pri" id="bsv">${ed?'Salvar alterações':'Salvar'}</button>${ed?'<button class="btn" id="bcx">Cancelar edição</button>':''}</div>
   <p class="sub" id="bhelp"></p></div>
   <div class="card"><h3>Chuva agora</h3><p class="sub">Fecha as quadras descobertas (1 e 2) a partir do próximo horário até o fim do dia. A Quadra 3, coberta, continua liberada. As reservas atingidas ficam <b>suspensas</b>: voltam a valer se a quadra reabrir (remova o bloqueio) e são canceladas sozinhas se a quadra continuar fechada na hora do jogo.</p>
   <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn pri" data-rain="${TODAY}">Fechar Q1 e Q2 — hoje</button><button class="btn" data-rain="${TOM}">Fechar Q1 e Q2 — amanhã (dia todo)</button></div></div></div>
   <h3 style="margin:18px 0 10px">Bloqueios cadastrados</h3>
-  <div class="tw"><table class="t stack"><thead><tr><th>Tipo</th><th>Quadras</th><th>Quando</th><th>Horário</th><th>Descrição / professor / motivo</th><th></th></tr></thead><tbody>${S.blocks.slice().sort((a,b)=>({fixa:0,aula:1,evento:2,manut:3,clima:4}[a.tipo]-{fixa:0,aula:1,evento:2,manut:3,clima:4}[b.tipo])||((a.dows||[])[0]??9)-((b.dows||[])[0]??9)||mins(a.ini)-mins(b.ini)).map(b=>{const exF=(b.exc||[]).filter(d=>d>=TODAY).sort();return `<tr><td><span class="tag ${b.tipo==='fixa'?'ok':b.tipo==='aula'?'bad':b.tipo==='evento'?'evt':b.tipo==='clima'?'info':'mut'}">${b.tipo==='fixa'?'Horário fixo':b.tipo==='aula'?'Aula':b.tipo==='evento'?'Evento':b.tipo==='manut'?'Manutenção':'Clima'}</span></td><td>${b.courts.join(', ')}</td><td>${esc(whenTxt(b))}${exF.length?`<br><small>cancelado em ${exF.map(fmtD).join(', ')}</small>`:''}</td><td class="nw">${b.ini}–${b.fim}</td><td>${b.tipo==='fixa'||b.tipo==='evento'?`<b>${esc(b.motivo||'–')}</b>`:esc(b.tipo==='aula'?profTxt(b):b.motivo)}</td><td><button class="btn sm dan" data-db="${b.id}">${b.tipo==='fixa'?'Encerrar':'Remover'}</button></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Nenhum bloqueio.</td></tr>'}</tbody></table></div>`;
+  <div class="tw"><table class="t stack"><thead><tr><th>Tipo</th><th>Quadras</th><th>Quando</th><th>Horário</th><th>Descrição / professor / motivo</th><th></th></tr></thead><tbody>${S.blocks.slice().sort((a,b)=>({fixa:0,aula:1,evento:2,manut:3,clima:4}[a.tipo]-{fixa:0,aula:1,evento:2,manut:3,clima:4}[b.tipo])||((a.dows||[])[0]??9)-((b.dows||[])[0]??9)||mins(a.ini)-mins(b.ini)).map(b=>{const exF=(b.exc||[]).filter(d=>d>=TODAY).sort();return `<tr><td><span class="tag ${b.tipo==='fixa'?'ok':b.tipo==='aula'?'bad':b.tipo==='evento'?'evt':b.tipo==='clima'?'info':'mut'}">${b.tipo==='fixa'?'Horário fixo':b.tipo==='aula'?'Aula':b.tipo==='evento'?'Evento':b.tipo==='manut'?'Manutenção':'Clima'}</span></td><td>${b.courts.join(', ')}</td><td>${esc(whenTxt(b))}${exF.length?`<br><small>cancelado em ${exF.map(fmtD).join(', ')}</small>`:''}</td><td class="nw">${b.ini}–${b.fim}</td><td>${b.tipo==='fixa'||b.tipo==='evento'?`<b>${esc(b.motivo||'–')}</b>`:esc(b.tipo==='aula'?profTxt(b):b.motivo)}</td><td class="nw"><button class="btn sm" data-eb="${b.id}">Editar</button> <button class="btn sm dan" data-db="${b.id}">${b.tipo==='fixa'?'Encerrar':'Remover'}</button></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">Nenhum bloqueio.</td></tr>'}</tbody></table></div>`;
   let w='d';
   const setW=v=>{w=v;$('#bw').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.w===v));$('#bwd').hidden=w!=='d';$('#bwr').hidden=w!=='r'};
   const HELP={fixa:'Horário fixo: vaga garantida toda semana, sem marcar no dia anterior. A descrição aparece na agenda (ex.: Quinto Set). Se as quadras têm horários diferentes, crie um horário fixo para cada quadra. Para cancelar uma data, clique no horário na agenda daquele dia.',
@@ -675,7 +675,13 @@ function admBlq(){
     $('#bm').placeholder=t==='fixa'?'Ex.: Quinto Set':t==='aula'?'Opcional. Ex.: turma infantil':t==='evento'?'Ex.: Torneio de Verão do LTC':'Ex.: troca da rede, quadra encharcada';$('#bhelp').textContent=HELP[t]};
   $('#bt').onchange=syncT;$('#bi').addEventListener('change',()=>{if($('#bt').value==='fixa')$('#bf').value=hm(mins($('#bi').value)+DUR)});
   $('#bw').onclick=e=>{const b=e.target.closest('[data-w]');if(!b||b.disabled)return;setW(b.dataset.w)};
-  syncT();
+  if(ed){$('#bt').value=ed.tipo;
+    if(ed.tipo==='aula'){if(ed.prof&&profs.some(m=>m.id===ed.prof))$('#bp').value=ed.prof;else{$('#bp').value='__n';$('#bpn').value=ed.profNome||profTxt(ed)}}
+    $('#bi').value=ed.ini;$('#bf').value=ed.fim;$('#bc').querySelectorAll('input').forEach(i=>i.checked=ed.courts.includes(i.value));
+    $('#bm').value=ed.motivo||'';
+    if(ed.date){$('#bd').value=ed.date;setW('d')}else{$('#bdw').querySelectorAll('input').forEach(i=>i.checked=(ed.dows||[]).includes(+i.value));$('#bde').value=ed.de||'';$('#bae').value=ed.ate||'';setW('r')}}
+  syncT();if(ed)$('#bf').value=ed.fim;
+  if(ed){$('#bcx').onclick=()=>admBlq();setTimeout(()=>$('#bcard')?.scrollIntoView({behavior:'smooth',block:'start'}),30)}
   $('#bsv').onclick=()=>{const be=$('#be'),fail=t=>{be.textContent=t;be.hidden=false};
     const courts=[...$('#bc').querySelectorAll('input:checked')].map(i=>i.value),ini=$('#bi').value,fim=$('#bf').value,tipo=$('#bt').value;
     if(!courts.length)return fail('Escolha ao menos uma quadra.');if(mins(fim)<=mins(ini))return fail('O horário final precisa ser depois do inicial.');
@@ -693,22 +699,23 @@ function admBlq(){
       if(offs.length){const det=offs.map(c=>{const occ=slotsOf(c).filter(t=>mins(t)<mins(fim)&&mins(t)+DUR>mins(ini));
           return `<li><b>${esc(c.nome)}</b> — a grade dela é ${slotsOf(c).filter(t=>Math.abs(mins(t)-mins(ini))<=DUR).join(', ')}… Ficam ocupados: <b>${occ.map(t=>t+'–'+hm(mins(t)+DUR)).join(' e ')}</b>.</li>`}).join('');
         return dlg('Horário fora da grade',`<p style="margin:0">${ini}–${fim} não coincide com a grade de 1h30 de cada quadra. Na agenda, ${tipo==='fixa'?'o horário fixo':'a aula'} ocupa os horários inteiros que ele toca:</p><ul style="margin:0;padding-left:18px">${det}</ul><p class="sub" style="margin:0">Se der, ajuste para um horário da grade e libere mais horários para os sócios.</p>`,
-          '<button class="btn" id="offadj">Voltar e ajustar</button><button class="btn pri" id="offok">Salvar assim mesmo</button>',()=>{$('#offadj').onclick=close;$('#offok').onclick=()=>{close();addBlock(b)}})}
+          '<button class="btn" id="offadj">Voltar e ajustar</button><button class="btn pri" id="offok">Salvar assim mesmo</button>',()=>{$('#offadj').onclick=close;$('#offok').onclick=()=>{close();addBlock(b,ed&&ed.id)}})}
     }
-    addBlock(b);
+    addBlock(b,ed&&ed.id);
   };
   ap.querySelectorAll('[data-rain]').forEach(x=>x.onclick=()=>{const d=x.dataset.rain;let ini='06:00';if(d===TODAY){const n=nowMin();ini=hm(Math.min(CLOSE-30,Math.ceil(Math.max(n,OPEN)/30)*30))}
     addBlock({id:'k'+Date.now(),tipo:'clima',prof:null,courts:['Q1','Q2'],ini,fim:'23:00',date:d,dows:null,exc:[],motivo:'Chuva — quadras descobertas fechadas'})});
+  ap.querySelectorAll('[data-eb]').forEach(x=>x.onclick=()=>{const bl=S.blocks.find(k=>k.id===x.dataset.eb);if(!bl)return;pre={edit:bl};admBlq()});
   ap.querySelectorAll('[data-db]').forEach(x=>x.onclick=()=>{const bl=S.blocks.find(k=>k.id===x.dataset.db),fx=bl.tipo==='fixa';dlg(fx?'Encerrar horário fixo':'Remover',`<p style="margin:0">${fx?`Encerrar o horário fixo <b>${esc(bl.motivo||'')}</b> (${esc(whenTxt(bl))}, ${bl.courts.join(', ')}, ${bl.ini}–${bl.fim})? O horário volta a ficar livre para reservas.`:`Remover ${esc(blkLabel(bl))} (${esc(whenTxt(bl))}, ${bl.ini}–${bl.fim})?`}</p>`,`<button class="btn dan" id="okdb">${fx?'Encerrar':'Remover'}</button>`,()=>{$('#okdb').onclick=async()=>{const {error}=await sb.from('bloqueios').delete().eq('id',bl.id);if(error)return err(msgErr(error));close();await load();toast(fx?'Horário fixo encerrado.':'Bloqueio removido.')}})});
 }
-async function addBlock(b){
+async function addBlock(b,editId){
   const p={tipo:b.tipo,professor_id:b.prof||'',professor_nome:b.profNome||'',socio_id:b.socio||'',quadras:b.courts,data:b.date||'',dias_semana:b.dows||null,vigencia_inicio:b.de||'',vigencia_fim:b.ate||'',hora_inicio:b.ini,hora_fim:b.fim,motivo:b.motivo||''};
-  const send=async conf=>{const {data,error}=await sb.rpc('criar_bloqueio',{p,p_confirmar:conf});if(error){toast(msgErr(error));return null}return data};
-  const done=async r=>{close();await load();if(b.tipo==='clima')return toast('Quadras fechadas por chuva'+(r.suspensas?` · ${r.suspensas} reserva(s) suspensa(s).`:'.'));toast((b.tipo==='fixa'?'Horário fixo criado':b.tipo==='aula'?'Aula fixa criada':b.tipo==='evento'?'Evento criado':'Bloqueio criado')+(r.cancelados?` · ${r.cancelados} reserva(s) cancelada(s).`:'.'))};
+  const send=async conf=>{const {data,error}=await (editId?sb.rpc('editar_bloqueio',{p_id:editId,p,p_confirmar:conf}):sb.rpc('criar_bloqueio',{p,p_confirmar:conf}));if(error){toast(msgErr(error));return null}return data};
+  const done=async r=>{close();await load();if(editId)return toast('Alterações salvas'+(r.cancelados?` · ${r.cancelados} reserva(s) cancelada(s).`:r.suspensas?` · ${r.suspensas} reserva(s) suspensa(s) pela chuva.`:'.'));if(b.tipo==='clima')return toast('Quadras fechadas por chuva'+(r.suspensas?` · ${r.suspensas} reserva(s) suspensa(s).`:'.'));toast((b.tipo==='fixa'?'Horário fixo criado':b.tipo==='aula'?'Aula fixa criada':b.tipo==='evento'?'Evento criado':'Bloqueio criado')+(r.cancelados?` · ${r.cancelados} reserva(s) cancelada(s).`:'.'))};
   const r=await send(false);if(!r)return;
   if(!r.pendente)return done(r);
   const hit=r.conflitos||[];
-  dlg('Reservas afetadas',`<p style="margin:0">${b.tipo==='fixa'?'Este horário fixo':b.tipo==='aula'?'Esta aula':b.tipo==='evento'?'Este evento':'Este bloqueio'} atinge ${hit.length} reserva(s) já confirmada(s), que serão canceladas:</p><ul style="margin:0;padding-left:18px">${hit.map(k=>`<li>${fmtD(k.data)} ${esc(k.hora)} · ${esc(k.quadra)} · ${esc(k.titular)}</li>`).join('')}</ul>`,'<button class="btn dan" id="ok">Salvar e cancelar essas reservas</button>',()=>{$('#ok').onclick=async()=>{const r2=await send(true);if(r2)done(r2)}});
+  dlg('Reservas afetadas',`<p style="margin:0">${editId?'Com esta alteração, '+(b.tipo==='fixa'?'o horário fixo':b.tipo==='aula'?'a aula':b.tipo==='evento'?'o evento':'o bloqueio'):b.tipo==='fixa'?'Este horário fixo':b.tipo==='aula'?'Esta aula':b.tipo==='evento'?'Este evento':'Este bloqueio'} atinge ${hit.length} reserva(s) já confirmada(s), que serão canceladas:</p><ul style="margin:0;padding-left:18px">${hit.map(k=>`<li>${fmtD(k.data)} ${esc(k.hora)} · ${esc(k.quadra)} · ${esc(k.titular)}</li>`).join('')}</ul>`,`<button class="btn dan" id="ok">${editId?'Salvar alterações':'Salvar'} e cancelar essas reservas</button>`,()=>{$('#ok').onclick=async()=>{const r2=await send(true);if(r2)done(r2)}});
 }
 function admRes(){
   const ap=$('#ap'),list=S.bookings.filter(b=>b.status==='ativa'?b.date>=TODAY:(b.cxDia||b.date)>=TODAY&&b.date>=TODAY).sort((a,b)=>(a.date+a.slot+a.court).localeCompare(b.date+b.slot+b.court));
