@@ -291,6 +291,7 @@ Para aplicar:
 **1. Convidado precisa de CPF válido**
 - Ao escolher "+ Convidado (não sócio)", além do nome completo, o CPF do convidado agora é obrigatório e conferido (dígitos verificadores). O telefone continua opcional.
 - O banco também confere. Ele recusa CPF vazio, inválido, repetido na mesma reserva ou que pertença a um sócio cadastrado (nesse caso, o sócio deve ser escolhido na lista).
+- **Um jogo em aberto por dia também para o convidado:** com o mesmo CPF em outra reserva ativa e ainda não terminada no mesmo dia, o site recusa ("Este convidado já tem jogo em aberto neste dia"). Depois que o jogo termina, ou se a reserva for cancelada, ele pode ser marcado de novo.
 - O CPF fica numa tabela separada (`reserva_convidados`), que **só a administração lê**. Na agenda, a administração vê o CPF ao tocar na reserva. Os sócios continuam vendo só o nome.
 
 **2. Horários de marcação valem para todos, inclusive a administração**

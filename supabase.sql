@@ -501,6 +501,18 @@ begin
       raise exception '% já tem reserva em aberto neste dia. Só é possível marcar outro horário depois que o jogo terminar.', s.nome;
     end if;
   end loop;
+  -- a mesma regra vale para o convidado, pelo CPF
+  foreach gcpf in array cpfs loop
+    perform pg_advisory_xact_lock(hashtext('conv' || gcpf || p_data::text));
+    select count(*) into abertas
+      from public.reservas r join public.reserva_convidados rc on rc.reserva_id = r.id
+     where rc.cpf = gcpf and r.status = 'ativa' and r.data = p_data
+       and r.data + r.hora_inicio + make_interval(mins => c.duracao_min) > agora;
+    if abertas >= c.limite_dia then
+      raise exception 'O convidado de CPF %.***.***-% já tem jogo em aberto neste dia. Só é possível marcar outro horário com ele depois que esse jogo terminar.',
+        left(gcpf, 3), right(gcpf, 2);
+    end if;
+  end loop;
 
   insert into public.reservas (data, quadra_id, hora_inicio, tipo, titular_id, criado_por)
   values (p_data, p_quadra, p_hora, p_tipo, tit.id, eu.id) returning id into nova;
