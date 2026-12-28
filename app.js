@@ -112,11 +112,12 @@ async function load(quiet){
     const c=cfg.data;
     S.rules={abre:c.hora_liberacao,limite:c.limite_dia,ciAntes:c.checkin_antes_min,ciPrazo:c.checkin_prazo_min,pena:c.bloqueio_dias,cancAntes:c.cancel_antes_min};
     S.courts=qs.data.map(q=>({id:q.id,nome:q.nome,tipo:q.tipo,ini:hhmm(q.referencia)}));
-    let members=[],meRow=null;
+    let members=[],meRow=null;S.gcpf={};
     if(uid){
       const mr=await sb.from('socios').select('*').eq('user_id',uid).maybeSingle();if(mr.error)throw mr.error;meRow=mr.data;
       if(meRow&&meRow.perfil==='admin'){
-        const [all,db]=await Promise.all([sb.from('socios').select('*').order('nome'),sb.from('desbloqueios').select('*').order('em')]);
+        const [all,db,gc]=await Promise.all([sb.from('socios').select('*').order('nome'),sb.from('desbloqueios').select('*').order('em'),sb.from('reserva_convidados').select('*')]);
+        S.gcpf={};(gc.data||[]).forEach(g=>{S.gcpf[g.reserva_id+':'+g.posicao]=g.cpf});
         if(all.error)throw all.error;
         const dmap={};(db.data||[]).forEach(d=>{(dmap[d.socio_id]=dmap[d.socio_id]||[]).push({quando:fmtT(Date.parse(d.em)),motivo:d.motivo})});
         members=all.data.map(m=>({id:m.id,nome:m.nome,mat:m.cpf,email:m.email,papel:m.perfil,adimp:m.adimplente,ativa:!!m.user_id,bloqAte:m.bloqueado_ate?Date.parse(m.bloqueado_ate):null,bloqRef:m.bloqueio_reserva,bloqMot:m.bloqueio_motivo||'',desbloq:dmap[m.id]||[]}));
@@ -131,8 +132,8 @@ async function load(quiet){
       if(!mg.error)S.msgs=mg.data.map(m=>({id:m.id,socio:m.socio_id,tipo:m.tipo,assunto:m.assunto,texto:m.texto,em:Date.parse(m.criada_em),dec:m.decisao,resp:m.resposta||'',respEm:m.respondida_em?Date.parse(m.respondida_em):null,respPor:m.respondida_por}))}
     S.members=members;S.me=meRow?meRow.id:null;S.uid=uid;
     S.bookings=rs.data.map(r=>{const js=(r.reserva_jogadores||[]).slice().sort((a,b)=>a.posicao-b.posicao);const tel={};
-      const players=js.length?js.map(j=>{if(j.socio_id)return j.socio_id;const k='g:'+j.convidado_nome;tel[k]=j.convidado_tel||'';return k}):[r.titular_id];
-      return {id:r.id,date:r.data,court:r.quadra_id,slot:hhmm(r.hora_inicio),tipo:r.tipo,status:r.status,motivo:r.motivo,checkin:localHM(r.checkin_em),noshow:r.nao_utilizada,cxDia:r.cancelado_em?new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date(r.cancelado_em)):null,tardio:false,porAdm:!!(r.criado_por&&r.criado_por!==r.titular_id),players,tel}});
+      const gcpf={};const players=js.length?js.map(j=>{if(j.socio_id)return j.socio_id;const k='g:'+j.convidado_nome;tel[k]=j.convidado_tel||'';if(S.gcpf[r.id+':'+j.posicao])gcpf[k]=S.gcpf[r.id+':'+j.posicao];return k}):[r.titular_id];
+      return {id:r.id,date:r.data,court:r.quadra_id,slot:hhmm(r.hora_inicio),tipo:r.tipo,status:r.status,motivo:r.motivo,checkin:localHM(r.checkin_em),noshow:r.nao_utilizada,cxDia:r.cancelado_em?new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date(r.cancelado_em)):null,tardio:false,porAdm:!!(r.criado_por&&r.criado_por!==r.titular_id),players,tel,gcpf}});
     S.blocks=bs.data.map(b=>({id:b.id,tipo:b.tipo,prof:b.professor_id,profNome:b.professor_nome||'',socio:b.socio_id,courts:b.quadras,ini:hhmm(b.hora_inicio),fim:hhmm(b.hora_fim),date:b.data,dows:b.dias_semana,de:b.vigencia_inicio,ate:b.vigencia_fim,exc:b.excecoes||[],motivo:b.motivo||''}));
     S.ready=true;S.erro='';
   }catch(e){S.ready=true;S.erro=msgErr(e)}
@@ -145,6 +146,10 @@ const M=id=>S.members.find(m=>m.id===id);
 const C=id=>S.courts.find(c=>c.id===id);
 const me=()=>S.me?M(S.me):null;
 const isAdm=()=>me()?.papel==='admin';
+const PAPEL={admin:'Administrador',professor:'Professor',quadrista:'Quadrista',socio:'Sócio'};
+const papelTxt=p=>PAPEL[p]||'Sócio';
+const canBlk=()=>['admin','professor','quadrista'].includes(me()?.papel);   // fecha quadra pela agenda (manutenção ou chuva)
+const semReserva=p=>p==='professor'||p==='quadrista';
 const isG=p=>typeof p==='string'&&p.startsWith('g:');
 const full=p=>isG(p)?p.slice(2)+' (convidado)':M(p)?.nome||'?';
 const short=id=>{if(isG(id)){const p=id.slice(2).split(' ');return p[0]+' '+(p.length>1?p[p.length-1][0]+'.':'')+' (conv.)'}const m=M(id);if(!m)return'?';const p=m.nome.split(' ');return m.papel==='professor'?m.nome:p[0]+' '+(p.length>1?p[p.length-1][0]+'.':'')};
@@ -220,7 +225,7 @@ $('#wxd').addEventListener('click',e=>{const b=e.target.closest('[data-wx]');if(
 function drawWho(){
   const u=me();
   const pc=u&&u.papel!=='professor'?pendCI(u.id).length:0;
-  $('#who').innerHTML=(u?`<button id="sw">${esc(u.nome)}<small>${u.papel==='admin'?'Administrador':u.papel==='professor'?'Professor':'Sócio'} · ${u.adimp?'adimplente':'inadimplente'} · trocar</small></button>`:`<button id="sw">Entrar<small>sócios cadastrados</small></button>`);
+  $('#who').innerHTML=(u?`<button id="sw">${esc(u.nome)}<small>${papelTxt(u.papel)} · ${u.adimp?'adimplente':'inadimplente'} · trocar</small></button>`:`<button id="sw">Entrar<small>sócios cadastrados</small></button>`);
   $('#navAdm').style.display=isAdm()?'':'none';$('#navDuv').style.display=isAdm()?'none':'';
   {const n=isAdm()?(S.msgs||[]).filter(m=>!m.resp).length:0;$('#navAdm').innerHTML='Administração'+(n?`<span class="badge" aria-label="${n} sem resposta">${n}</span>`:'')}
 }
@@ -240,7 +245,8 @@ function cellOf(date,c,slot){
 function eligibility(){
   const u=me();
   if(!u)return'Entre com sua conta para reservar. Só sócios pré-cadastrados pelo clube podem criar conta.';
-  if(u.papel==='professor')return'Professores usam os horários de aula definidos pela administração.';
+  if(u.papel==='professor')return'Professores usam os horários de aula definidos pela administração. Para fechar uma quadra por manutenção ou chuva, toque no horário na agenda.';
+  if(u.papel==='quadrista')return'Perfil de quadrista: para fechar uma quadra por manutenção ou chuva, toque no horário na agenda. Para reabrir, toque no bloqueio e em Remover bloqueio.';
   if(!u.adimp)return'Sua situação no clube está como inadimplente — as reservas ficam bloqueadas até a regularização na secretaria.';
   if(isBlk(u))return blkMsg(u);
   return '';
@@ -257,8 +263,8 @@ function drawAgenda(){
   if(S.erro==='config')h+=`<div class="msg bad">O site ainda não está ligado ao banco de dados: preencha o arquivo <b>config.js</b> com a URL e a chave do Supabase.</div>`;
   else if(S.erro)h+=`<div class="msg bad">${esc(S.erro)}</div>`;
   if(el)h+=`<div class="msg ${u&&(!u.adimp||isBlk(u))?'bad':'info'}">${esc(el)}</div>`;
-  else if(dayClosed&&!isAdm()&&day>TODAY)h+=`<div class="msg warn">${ICON.lock} A marcação para ${fmtD(day)} abre ${opener(day)===TODAY?'hoje':DOWL[parse(opener(day)).getDay()].toLowerCase()} às ${pad(S.rules.abre)}h.</div>`;
-  else if(u&&u.papel!=='professor'&&countDay(u.id,day)>=S.rules.limite){const ob=openOn(u.id,day).sort((a,b)=>mins(b.slot)-mins(a.slot))[0],fim=ob.fim||hm(mins(ob.slot)+DUR);h+=`<div class="msg info">Você tem ${ob.fixa?'o seu horário fixo':'uma reserva em aberto'} em ${fmtD(day)}: ${esc(C(ob.court).nome)}, ${ob.slot}–${fim}. Novo horário neste dia só quando esse jogo terminar, a partir das ${fim} — não é permitido marcar horários em sequência com antecedência.</div>`}
+  else if(dayClosed&&day>TODAY)h+=`<div class="msg warn">${ICON.lock} A marcação para ${fmtD(day)} abre ${opener(day)<=TODAY?'hoje':DOWL[parse(opener(day)).getDay()].toLowerCase()+' ('+fmtD(opener(day))+')'} às ${pad(S.rules.abre)}h${isAdm()?', também para a administração. Para reservar um horário antes disso, use <b>Administração → Bloqueios</b>.':'.'}</div>`;
+  else if(u&&!semReserva(u.papel)&&countDay(u.id,day)>=S.rules.limite){const ob=openOn(u.id,day).sort((a,b)=>mins(b.slot)-mins(a.slot))[0],fim=ob.fim||hm(mins(ob.slot)+DUR);h+=`<div class="msg info">Você tem ${ob.fixa?'o seu horário fixo':'uma reserva em aberto'} em ${fmtD(day)}: ${esc(C(ob.court).nome)}, ${ob.slot}–${fim}. Novo horário neste dia só quando esse jogo terminar, a partir das ${fim} — não é permitido marcar horários em sequência com antecedência.</div>`}
   let g='<div class="ag" id="ag"><div class="ch" style="grid-column:1"></div>';
   S.courts.forEach((c,i)=>{g+=`<div class="ch" style="grid-column:${i+2}"><b>${esc(c.nome)}</b><span>${c.tipo==='Coberta'?ICON.roof:ICON.sun}${c.tipo}</span></div><div class="cb" style="grid-column:${i+2}"></div>`});
   TIMES.slice(0,-1).forEach((t,i)=>{g+=`<div class="tl ${t.endsWith('00')?'h':''}" style="grid-row:${i+2}${i?'':';transform:none'}">${t}</div>`});
@@ -278,7 +284,7 @@ function drawAgenda(){
       else if(x.k==='past'){st='Encerrado'}
       else if(x.k==='closed'){st=day>TODAY&&opener(day)===TODAY?'Abre às '+pad(S.rules.abre)+'h':'Fora da janela'}
       if(x.past)cls+=' past';
-      const act=isAdm()||(x.k==='free'&&!el)||((x.k==='mine'||(x.k==='susp'&&x.bk.players.includes(S.me)))&&!x.past);
+      const act=isAdm()||(canBlk()&&(x.bl||x.bk||!x.past))||(x.k==='free'&&!el)||((x.k==='mine'||(x.k==='susp'&&x.bk.players.includes(S.me)))&&!x.past);
       const lbl=`${c.nome}, ${s} às ${end}: ${nm||st}`;
       g+=`<${act?'button':'div'} class="s ${cls}" style="grid-column:${col};grid-row:${r1}/span 3" ${act?`data-c="${c.id}" data-s="${s}" aria-label="${esc(lbl)}"`:''}>${rn}<span class="hr">${s}<small>–${end}</small></span>${nm?`<span class="nm">${esc(nm)}</span>`:''}<span class="st">${esc(st)}</span></${act?'button':'div'}>`;
     });
@@ -302,24 +308,25 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
 function bookDlg(cid,slot){
   const c=C(cid),u=me(),adm=isAdm(),end=hm(mins(slot)+DUR);
   // a administração pode escolher qualquer sócio adimplente (mesmo sem conta) e reservar em nome de outro
-  const ok=S.members.filter(m=>(adm||m.ativa)&&m.adimp&&m.papel!=='professor'&&!isBlk(m));
+  const ok=S.members.filter(m=>(adm||m.ativa)&&m.adimp&&!semReserva(m.papel)&&!isBlk(m));
   const titOpts=ok.some(m=>m.id===u.id)?ok:[u,...ok];
   const opts=(sel,i)=>'<option value="">Escolha…</option>'+(i?'<option value="__g">+ Convidado (não sócio)</option>':'')+ok.map(m=>`<option value="${m.id}" ${m.id===sel?'selected':''}>${esc(m.nome)}</option>`).join('');
   dlg('Reservar quadra',`<dl class="kv"><dt>Quadra</dt><dd>${esc(c.nome)} · ${c.tipo}</dd><dt>Dia</dt><dd>${fmtD(day)}</dd><dt>Horário</dt><dd>${slot} às ${end}</dd></dl>
   <div class="seg" role="group" aria-label="Tipo de jogo"><button data-t="Simples" aria-pressed="true">Simples</button><button data-t="Duplas" aria-pressed="false">Duplas</button></div>
   <div id="pl" style="display:flex;flex-direction:column;gap:10px">${[0,1,2,3].map(i=>`<div class="pf" data-i="${i}" ${i>1?'hidden':''}><label class="f">${i===0?'Titular (sócio)':i===1?'Adversário':'Jogador '+(i+1)}<select data-p="${i}" ${i===0&&!adm?'disabled':''}>${i===0?(adm?titOpts.map(m=>`<option value="${m.id}" ${m.id===u.id?'selected':''}>${esc(m.nome)}${m.id===u.id?' — você':''}</option>`).join(''):`<option value="${u.id}" selected>${esc(u.nome)} — você</option>`):opts('',i)}</select></label>${i===0&&adm?'<p class="sub" style="margin:4px 0 0">Administração: escolha outro sócio para reservar em nome dele.</p>':''}
-   ${i?`<div class="gst fg" hidden><label class="f">Nome completo do convidado<input data-gn="${i}" autocomplete="off"></label><label class="f">Telefone (opcional)<input data-gt="${i}" inputmode="tel" autocomplete="off"></label></div>`:''}</div>`).join('')}</div>
-  <p class="sub" style="margin:0">Adversário e parceiros podem ser sócios (com conta ativa e adimplentes) ou convidados. O titular é sempre sócio e responde pelos convidados. Cada sócio pode ter ${S.rules.limite>1?S.rules.limite+' reservas':'uma reserva'} em aberto por dia: o próximo horário só pode ser marcado depois que o jogo terminar.</p>`,
+   ${i?`<div class="gst fg" hidden><label class="f">Nome completo do convidado<input data-gn="${i}" autocomplete="off"></label><label class="f">CPF do convidado<input data-gc="${i}" inputmode="numeric" placeholder="000.000.000-00" autocomplete="off"></label><label class="f">Telefone (opcional)<input data-gt="${i}" inputmode="tel" autocomplete="off"></label></div>`:''}</div>`).join('')}</div>
+  <p class="sub" style="margin:0">Adversário e parceiros podem ser sócios (com conta ativa e adimplentes) ou convidados. O titular é sempre sócio e responde pelos convidados. Convidado precisa de <b>nome completo e CPF válido</b> (o CPF só a administração vê). Cada sócio pode ter ${S.rules.limite>1?S.rules.limite+' reservas':'uma reserva'} em aberto por dia: o próximo horário só pode ser marcado depois que o jogo terminar.</p>`,
   `<button class="btn pri" id="go">Confirmar reserva</button>`,()=>{
     let tipo='Simples';const pl=$('#pl');
     $('#ov').querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tipo=b.dataset.t;$('#ov').querySelectorAll('[data-t]').forEach(x=>x.setAttribute('aria-pressed',x===b));pl.querySelectorAll('.pf').forEach((l,i)=>l.hidden=i>1&&tipo==='Simples');pl.querySelector('[data-i="1"] .f').firstChild.textContent=tipo==='Simples'?'Adversário':'Parceiro'});
+    pl.querySelectorAll('[data-gc]').forEach(cpfInput);
     pl.addEventListener('change',e=>{const s=e.target.closest('select[data-p]');if(!s)return;const g=s.closest('.pf').querySelector('.gst');if(g){g.hidden=s.value!=='__g';if(!g.hidden)g.querySelector('input').focus()}});
     $('#go').onclick=async()=>{
-      const n=tipo==='Simples'?2:4,ps=[],tel={};
+      const n=tipo==='Simples'?2:4,ps=[],tel={},gc={};
       for(let i=0;i<n;i++){const v=pl.querySelector(`[data-p="${i}"]`).value;if(!v)return err('Escolha todos os jogadores.');
-        if(v==='__g'){const nm=pl.querySelector(`[data-gn="${i}"]`).value.trim().replace(/\s+/g,' ');if(nm.split(' ').length<2)return err('Informe nome e sobrenome de cada convidado.');ps.push('g:'+nm);tel['g:'+nm]=pl.querySelector(`[data-gt="${i}"]`).value.trim()}else ps.push(v)}
+        if(v==='__g'){const nm=pl.querySelector(`[data-gn="${i}"]`).value.trim().replace(/\s+/g,' ');if(nm.split(' ').length<2)return err('Informe nome e sobrenome de cada convidado.');const cp=cpfDig(pl.querySelector(`[data-gc="${i}"]`).value);if(!cp)return err(`Informe o CPF do convidado ${nm}.`);if(!cpfOk(cp))return err(`CPF do convidado ${nm} é inválido. Confira os números.`);if(Object.values(gc).includes(cp))return err('Dois convidados com o mesmo CPF.');ps.push('g:'+nm);tel['g:'+nm]=pl.querySelector(`[data-gt="${i}"]`).value.trim();gc['g:'+nm]=cp}else ps.push(v)}
       if(new Set(ps.map(x=>x.toLowerCase())).size!==ps.length)return err('Um mesmo jogador foi escolhido duas vezes.');
-      const arr=ps.slice(1).map(p=>isG(p)?{nome:p.slice(2),tel:tel[p]||''}:{socio_id:p});
+      const arr=ps.slice(1).map(p=>isG(p)?{nome:p.slice(2),cpf:gc[p],tel:tel[p]||''}:{socio_id:p});
       const btn=$('#go');btn.disabled=true;btn.textContent='Reservando…';
       const args={p_data:day,p_quadra:cid,p_hora:slot,p_tipo:tipo,p_jogadores:arr};if(adm&&ps[0]!==u.id)args.p_titular=ps[0];
       const {error}=await sb.rpc('criar_reserva',args);
@@ -332,29 +339,65 @@ function bookDlg(cid,slot){
 function cellDlg(cid,slot){
   const x=cellOf(day,C(cid),slot),c=C(cid),end=hm(mins(slot)+DUR);
   if(x.k==='mine'&&!isAdm())return cancelDlg(x.bk);
-  if(x.k==='free'&&!isAdm())return bookDlg(cid,slot);
+  if(x.k==='free'&&!isAdm()&&!semReserva(me()?.papel))return bookDlg(cid,slot);
   if(x.bk)return cancelDlg(x.bk);
   if(x.bl)return blockInfo(x.bl);
+  if(x.k==='past')return toast('Esse horário já passou.');
+  if(x.k==='closed'){
+    const quando=`${opener(day)<=TODAY?'hoje':DOWL[parse(opener(day)).getDay()].toLowerCase()+' ('+fmtD(opener(day))+')'} às ${pad(S.rules.abre)}h`;
+    if(!isAdm())return toast(`A agenda de ${fmtD(day)} abre ${quando}. Só dá para bloquear dias com a agenda aberta.`);
+    return dlg(`${esc(c.nome)} · ${slot}–${end}`,`<div class="msg warn" style="margin:0">${ICON.lock} A marcação para ${fmtD(day)} abre ${quando}. As reservas seguem esse horário para todos, inclusive a administração.</div><p class="sub" style="margin:0">Para reservar este horário antes da abertura (ex.: um torneio ou um horário fixo), crie um bloqueio na aba <b>Bloqueios</b>.</p>`,
+      `<button class="btn pri" id="bk">Ir para Bloqueios</button>`,()=>{$('#bk').onclick=()=>{close();admTab='blq';location.hash='admin';setTimeout(()=>prefillBlock(cid,slot),0)}});
+  }
+  if(!isAdm())return quickBlk(cid,slot);
   dlg(`${esc(c.nome)} · ${slot}–${end}`,`<p style="margin:0">Horário livre em ${fmtD(day)}. Como administrador, você pode reservar (em seu nome ou de outro sócio), criar um horário fixo semanal ou bloquear a quadra. Em Reservar, escolha o titular no campo Titular.</p>`,
-   `<button class="btn" id="bk">Horário fixo ou bloqueio</button><button class="btn pri" id="rs">Reservar</button>`,()=>{
-    $('#rs').onclick=()=>bookDlg(cid,slot);$('#bk').onclick=()=>{close();admTab='blq';location.hash='admin';setTimeout(()=>prefillBlock(cid,slot),0)}});
+   `<button class="btn" id="qb">Manutenção ou chuva</button><button class="btn" id="bk">Horário fixo ou bloqueio</button><button class="btn pri" id="rs">Reservar</button>`,()=>{
+    $('#rs').onclick=()=>bookDlg(cid,slot);$('#qb').onclick=()=>quickBlk(cid,slot);$('#bk').onclick=()=>{close();admTab='blq';location.hash='admin';setTimeout(()=>prefillBlock(cid,slot),0)}});
 }
 const canCancel=bk=>isAdm()||bk.players[0]===S.me;
 const cancLimit=b=>at(b.date,mins(b.slot));
 const isLate=()=>false;   // sem cancelamento tardio: vale até a hora do jogo
 function cancelDlg(bk){
   const c=C(bk.court),past=started(bk.date,bk.slot),open=!past&&bk.status==='ativa',can=open&&canCancel(bk),rain=!past&&rainOf(bk);
-  dlg(rain?'Reserva suspensa':'Reserva',`${rain?`<div class="msg bad" style="margin:0"><b>${RAIN_MSG}</b><br>${RAIN_HOW}</div>`:''}<dl class="kv"><dt>Quadra</dt><dd>${esc(c.nome)}</dd><dt>Dia</dt><dd>${fmtD(bk.date)}, ${bk.slot}–${hm(mins(bk.slot)+DUR)}</dd><dt>Jogo</dt><dd>${bk.tipo}</dd><dt>Titular</dt><dd>${esc(full(bk.players[0]))}${bk.porAdm?' <small>(marcado pela administração)</small>':''}</dd><dt>${bk.tipo==='Duplas'?'Demais jogadores':'Adversário'}</dt><dd>${bk.players.slice(1).map(p=>esc(full(p))+(isG(p)&&bk.tel?.[p]&&isAdm()?' · tel. '+esc(bk.tel[p]):'')).join('<br>')}</dd></dl>${can?`<p class="sub" style="margin:0">Pode cancelar até a hora do jogo (${bk.slot}). Não vai jogar? Cancele o quanto antes: o horário fica livre para outro sócio.</p>`:''}${open&&!can?`<p class="msg info" style="margin:0">Somente o titular (${esc(full(bk.players[0]))}) ou a administração pode cancelar esta reserva.</p>`:''}`,
-   can?`<button class="btn dan" id="cx">Cancelar reserva</button>`:'',()=>{const b=$('#cx');if(b)b.onclick=async()=>{b.disabled=true;const {data,error}=await sb.rpc('cancelar_reserva',{p_id:bk.id});if(error){b.disabled=false;return err(msgErr(error))}close();await load();toast('Reserva cancelada — o horário voltou a ficar livre.')}});
+  dlg(rain?'Reserva suspensa':'Reserva',`${rain?`<div class="msg bad" style="margin:0"><b>${RAIN_MSG}</b><br>${RAIN_HOW}</div>`:''}<dl class="kv"><dt>Quadra</dt><dd>${esc(c.nome)}</dd><dt>Dia</dt><dd>${fmtD(bk.date)}, ${bk.slot}–${hm(mins(bk.slot)+DUR)}</dd><dt>Jogo</dt><dd>${bk.tipo}</dd><dt>Titular</dt><dd>${esc(full(bk.players[0]))}${bk.porAdm?' <small>(marcado pela administração)</small>':''}</dd><dt>${bk.tipo==='Duplas'?'Demais jogadores':'Adversário'}</dt><dd>${bk.players.slice(1).map(p=>esc(full(p))+(isG(p)&&bk.gcpf?.[p]&&isAdm()?' · CPF '+esc(cpfFmt(bk.gcpf[p])):'')+(isG(p)&&bk.tel?.[p]&&isAdm()?' · tel. '+esc(bk.tel[p]):'')).join('<br>')}</dd></dl>${can?`<p class="sub" style="margin:0">Pode cancelar até a hora do jogo (${bk.slot}). Não vai jogar? Cancele o quanto antes: o horário fica livre para outro sócio.</p>`:''}${open&&!can?`<p class="msg info" style="margin:0">Somente o titular (${esc(full(bk.players[0]))}) ou a administração pode cancelar esta reserva.</p>`:''}`,
+   (canBlk()&&rain&&rain.id&&rain.date?`<button class="btn" id="rem">Reabrir quadra</button>`:canBlk()&&!past&&windowOpen(bk.date)?`<button class="btn" id="qb">Bloquear quadra</button>`:'')+(can?`<button class="btn dan" id="cx">Cancelar reserva</button>`:''),()=>{const q=$('#qb');if(q)q.onclick=()=>quickBlk(bk.court,bk.slot,bk.date);
+    const rm=$('#rem');if(rm)rm.onclick=async()=>{rm.disabled=true;const {error}=await sb.rpc('remover_bloqueio',{p_id:rain.id});if(error){rm.disabled=false;return err(msgErr(error))}close();await load();toast('Quadra reaberta. As reservas suspensas voltaram a valer.')};const b=$('#cx');if(b)b.onclick=async()=>{b.disabled=true;const {data,error}=await sb.rpc('cancelar_reserva',{p_id:bk.id});if(error){b.disabled=false;return err(msgErr(error))}close();await load();toast('Reserva cancelada — o horário voltou a ficar livre.')}});
 }
 function blockInfo(bl){
   const rec=!bl.date,fx=bl.tipo==='fixa',excF=(bl.exc||[]).filter(d=>d>=TODAY).sort();
   const body=fx?`<dl class="kv"><dt>Descrição</dt><dd><b>${esc(bl.motivo||'–')}</b></dd><dt>Quadras</dt><dd>${bl.courts.map(x=>esc(C(x).nome)).join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd>${isAdm()&&excF.length?`<dt>Cancelado em</dt><dd>${excF.map(fmtD).join(', ')}</dd>`:''}</dl><p class="sub" style="margin:0">Horário fixo semanal: não precisa ser marcado no dia anterior. Só a administração cancela uma data ou encerra o horário fixo.</p>`
-    :`<dl class="kv"><dt>Quadras</dt><dd>${bl.courts.join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd>${bl.tipo==='clima'&&isAdm()?`<dt>Reservas</dt><dd>As atingidas estão suspensas. Ao remover ou liberar, voltam a valer.</dd>`:''}${bl.tipo==='aula'&&profTxt(bl)?`<dt>Professor</dt><dd>${esc(profTxt(bl))}</dd>`:''}<dt>${bl.tipo==='evento'?'Evento':bl.tipo==='aula'?'Observação':'Motivo'}</dt><dd>${esc(bl.motivo||'–')}</dd></dl>`;
+    :`<dl class="kv"><dt>Quadras</dt><dd>${bl.courts.join(', ')}</dd><dt>Quando</dt><dd>${esc(whenTxt(bl))}</dd><dt>Horário</dt><dd>${bl.ini}–${bl.fim}</dd>${bl.tipo==='clima'&&canBlk()?`<dt>Reservas</dt><dd>As atingidas estão suspensas. Ao remover ou liberar, voltam a valer.</dd>`:''}${bl.tipo==='aula'&&profTxt(bl)?`<dt>Professor</dt><dd>${esc(profTxt(bl))}</dd>`:''}<dt>${bl.tipo==='evento'?'Evento':bl.tipo==='aula'?'Observação':'Motivo'}</dt><dd>${esc(bl.motivo||'–')}</dd></dl>`;
+  const eqRem=!isAdm()&&canBlk()&&['manut','clima'].includes(bl.tipo)&&bl.date&&bl.date>=TODAY;
+  if(eqRem)return dlg(esc(blkLabel(bl)),body,`<button class="btn dan" id="rem">${bl.tipo==='clima'?'Reabrir quadra (remover bloqueio)':'Remover bloqueio'}</button>`,()=>{
+    $('#rem').onclick=async()=>{const b=$('#rem');b.disabled=true;const {error}=await sb.rpc('remover_bloqueio',{p_id:bl.id});if(error){b.disabled=false;return err(msgErr(error))}close();await load();toast(bl.tipo==='clima'?'Quadra reaberta. As reservas suspensas voltaram a valer.':'Bloqueio removido.')}});
   dlg(esc(fx?'Horário fixo':blkLabel(bl)),body,
    isAdm()?(rec?`<button class="btn" id="one">${fx?'Cancelar só':'Liberar só'} ${fmtD(day)}</button>`:'')+`<button class="btn dan" id="del">${fx?'Encerrar horário fixo':'Remover '+(rec?'série':'bloqueio')}</button>`:'',()=>{
     if(!isAdm())return;const o=$('#one');if(o)o.onclick=async()=>{const {error}=await sb.rpc('liberar_data_bloqueio',{p_id:bl.id,p_data:day});if(error)return err(msgErr(error));close();await load();toast(fx?`Horário fixo cancelado em ${fmtD(day)} — o horário ficou livre para reserva.`:'Bloqueio liberado somente nesta data.')};
     $('#del').onclick=async()=>{const {error}=await sb.from('bloqueios').delete().eq('id',bl.id);if(error)return err(msgErr(error));close();await load();toast(fx?'Horário fixo encerrado.':'Bloqueio removido.')}});
+}
+// Bloqueio rápido pela agenda (administração, professores e quadristas): manutenção ou chuva, só no dia mostrado
+function quickBlk(cid,slot,date){
+  const d=date||day;
+  if(!windowOpen(d))return toast('Só dá para bloquear pela agenda os dias com a agenda aberta. Para antecipar, a administração usa a aba Bloqueios.');
+  const ini=TIMES.slice(0,-1),fim=TIMES.slice(1),a=mins(slot),fimDef=hm(Math.min(a+DUR,CLOSE));
+  let tipo=S.courts.find(c=>c.id===cid)?.tipo==='Descoberta'?'clima':'manut';
+  dlg('Bloquear quadra',`<dl class="kv"><dt>Dia</dt><dd>${fmtD(d)}</dd></dl>
+   <div class="seg" role="group" aria-label="Motivo do bloqueio"><button data-qt="clima" aria-pressed="${tipo==='clima'}">Chuva / clima</button><button data-qt="manut" aria-pressed="${tipo==='manut'}">Manutenção</button></div>
+   <div><span class="sub" style="display:block;margin:0 0 6px">Quadras</span><div class="chips" id="qc">${S.courts.map(c=>`<label><input type="checkbox" value="${c.id}" ${c.id===cid?'checked':''}>${esc(c.nome)} <small>(${c.tipo.toLowerCase()})</small></label>`).join('')}</div></div>
+   <div class="fg" style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label class="f">Das<select id="qi">${ini.map(t=>`<option ${t===slot?'selected':''}>${t}</option>`).join('')}</select></label><label class="f">Até<select id="qf">${fim.map(t=>`<option ${t===fimDef?'selected':''}>${t}</option>`).join('')}</select></label></div>
+   <button class="btn sm" id="qe" style="align-self:flex-start">Até o fim do dia (23:00)</button>
+   <label class="f">Motivo (aparece na agenda)<input id="qm" maxlength="120" placeholder="Ex.: quadra molhada, troca da rede"></label>
+   <p class="sub" style="margin:0" id="qx"></p>`,
+   `<button class="btn pri" id="qok">Bloquear</button>`,()=>{
+    const hint=()=>{$('#qx').innerHTML=tipo==='clima'?'Chuva: as reservas atingidas ficam <b>suspensas</b> e voltam a valer quando a quadra for reaberta (toque no bloqueio e em Reabrir). Se continuar fechada na hora do jogo, são canceladas sozinhas.':'Manutenção: as reservas atingidas são <b>canceladas</b> (o site mostra a lista antes) e os jogadores, avisados.'};hint();
+    $('#ov').querySelectorAll('[data-qt]').forEach(b=>b.onclick=()=>{tipo=b.dataset.qt;$('#ov').querySelectorAll('[data-qt]').forEach(x=>x.setAttribute('aria-pressed',x===b));hint()});
+    $('#qe').onclick=()=>{$('#qf').value='23:00'};
+    $('#qok').onclick=()=>{const courts=[...$('#qc').querySelectorAll('input:checked')].map(i=>i.value),i0=$('#qi').value,f0=$('#qf').value;
+      if(!courts.length)return err('Escolha ao menos uma quadra.');
+      if(mins(f0)<=mins(i0))return err('O horário final precisa ser depois do inicial.');
+      if(d===TODAY&&mins(f0)<=nowMin())return err('Esse horário de hoje já passou.');
+      addBlock({tipo,courts,date:d,ini:i0,fim:f0,motivo:$('#qm').value.trim()||(tipo==='clima'?'Chuva':'Manutenção')})};
+  });
 }
 const whenTxt=b=>b.date?fmtD(b.date):(b.dows.length===7?'Todos os dias':b.dows.map(d=>DOW[d]).join(', '))+(b.de&&b.ate?` · ${parse(b.de).toLocaleDateString('pt-BR')} a ${parse(b.ate).toLocaleDateString('pt-BR')}`:b.ate?` · até ${parse(b.ate).toLocaleDateString('pt-BR')}`:b.de&&b.de>TODAY?` · a partir de ${parse(b.de).toLocaleDateString('pt-BR')}`:' · toda semana');
 
@@ -407,8 +450,12 @@ function newPassDlg(){
 function drawMine(){
   const u=me();
   if(!u){$('#view').innerHTML=`<div class="head"><div><h2>Minhas reservas</h2></div></div><div class="card empty">Entre com sua conta para ver suas reservas.<br><br><button class="btn pri" id="lg">Entrar</button></div>`;$('#lg').onclick=loginDlg;return}
-  let h=`<div class="head"><div><h2>${u.papel==='professor'?'Minhas aulas':'Minhas reservas'}</h2><p class="sub">${esc(u.nome)} ${u.mat?'· CPF '+esc(cpfMask(u.mat))+' ':''}· <span class="tag ${u.adimp?'ok':'bad'}">${u.adimp?'Adimplente':'Inadimplente'}</span></p></div></div>`;
+  let h=`<div class="head"><div><h2>${u.papel==='professor'?'Minhas aulas':u.papel==='quadrista'?'Quadras fechadas':'Minhas reservas'}</h2><p class="sub">${esc(u.nome)} ${u.mat?'· CPF '+esc(cpfMask(u.mat))+' ':''}${u.papel==='quadrista'?'· Quadrista':`· <span class="tag ${u.adimp?'ok':'bad'}">${u.adimp?'Adimplente':'Inadimplente'}</span>`}</p></div></div>`;
   h+=pushBar();
+  if(u.papel==='quadrista'){const fs=S.blocks.filter(b=>['manut','clima'].includes(b.tipo)&&b.date&&b.date>=TODAY).sort((a,b)=>(a.date+a.ini).localeCompare(b.date+b.ini));
+    h+=`<p class="sub" style="margin:-4px 0 12px">Perfil de quadrista: para fechar uma quadra, toque no horário na <a href="#agenda">Agenda</a>. Abaixo, os fechamentos de manutenção e chuva de hoje em diante. Toque em um para reabrir.</p>`;
+    h+=fs.length?'<div class="list">'+fs.map(b=>`<button class="it" data-fb="${b.id}" style="text-align:left;width:100%;font:inherit;color:inherit;cursor:pointer"><div class="when">${b.ini}<small>até ${b.fim}</small></div><div class="grow"><b>${b.courts.map(x=>esc(C(x).nome)).join(', ')}</b><br><span class="sub">${fmtD(b.date)} · ${esc(b.motivo||'')}</span></div><span class="tag ${b.tipo==='clima'?'bad':'mut'}">${b.tipo==='clima'?'Chuva':'Manutenção'}</span></button>`).join('')+'</div>':'<div class="card empty">Nenhuma quadra fechada por manutenção ou chuva.</div>';
+    $('#view').innerHTML=h;bindPush();$('#view').querySelectorAll('[data-fb]').forEach(x=>x.onclick=()=>{const bl=S.blocks.find(k=>k.id===x.dataset.fb);day=bl.date;blockInfo(bl)});return}
   if(u.papel==='professor'){const mine=S.blocks.filter(b=>b.prof===u.id);
     h+=mine.length?'<div class="list">'+mine.map(b=>`<div class="it"><div class="when">${b.ini}<small>até ${b.fim}</small></div><div class="grow"><b>${b.courts.map(x=>C(x).nome).join(', ')}</b><br><span class="sub">${esc(whenTxt(b))}</span></div><span class="tag info">Aula</span></div>`).join('')+'</div>':'<div class="card empty">Nenhum horário de aula cadastrado.</div>';
     $('#view').innerHTML=h;bindPush();return}
@@ -582,7 +629,7 @@ function analisarLista(rows){
     if(vistosC.has(cpf))return pr(`CPF repetido na lista (linha ${vistosC.get(cpf)}).`);
     if(vistosE.has(email))return pr(`E-mail repetido na lista (linha ${vistosE.get(email)}).`);
     vistosC.set(cpf,lin);vistosE.set(email,lin);
-    novos.push({nome,cpf,email,perfil:pf.startsWith('prof')?'professor':pf.startsWith('adm')?'admin':'socio',adimplente:!sit.startsWith('inadim')})});
+    novos.push({nome,cpf,email,perfil:pf.startsWith('prof')?'professor':pf.startsWith('quad')?'quadrista':pf.startsWith('adm')?'admin':'socio',adimplente:!sit.startsWith('inadim')})});
   return {novos,ja,probs}}
 function baixarModelo(){
   const t='\uFEFFNome;CPF;E-mail;Situação\r\nMaria Souza;123.456.789-09;maria.souza@email.com;Adimplente\r\n';
@@ -593,7 +640,7 @@ function previaImport(res){
   const tab=(lst,f)=>`<div class="tw" style="max-height:220px;overflow:auto"><table class="t"><thead><tr><th>Linha</th><th>Nome</th><th>${f}</th></tr></thead><tbody>${lst}</tbody></table></div>`;
   dlg('Conferir antes de importar',`<p style="margin:0">Encontrei na lista:</p>
    <div style="display:flex;flex-wrap:wrap;gap:8px"><span class="tag ok">${novos.length} novo(s) para incluir</span><span class="tag mut">${ja.length} já cadastrado(s)</span><span class="tag ${probs.length?'bad':'mut'}">${probs.length} com problema</span></div>
-   ${novos.length?`<p class="sub" style="margin:0">Serão incluídos como ${nI?`<b>${nI}</b> inadimplente(s) e os demais adimplentes`:'adimplentes'}${nP?`; ${nP} com perfil de professor ou administrador`:''}. Cada um poderá criar a conta com o CPF e o e-mail da lista.</p>`:''}
+   ${novos.length?`<p class="sub" style="margin:0">Serão incluídos como ${nI?`<b>${nI}</b> inadimplente(s) e os demais adimplentes`:'adimplentes'}${nP?`; ${nP} com perfil de professor, quadrista ou administrador`:''}. Cada um poderá criar a conta com o CPF e o e-mail da lista.</p>`:''}
    ${probs.length?`<p style="margin:0"><b>Com problema (não serão incluídos):</b></p>${tab(probs.map(p=>`<tr><td>${p.lin}</td><td>${esc(p.nome)}</td><td>${esc(p.m)}</td></tr>`).join(''),'Motivo')}`:''}
    ${ja.length?`<details><summary>Ver os ${ja.length} já cadastrados (ficam como estão)</summary>${tab(ja.map(p=>`<tr><td>${p.lin}</td><td>${esc(p.nome)}</td><td class="nw">${esc(cpfFmt(p.cpf))}</td></tr>`).join(''),'CPF')}</details>`:''}`,
    novos.length?`<button class="btn pri" id="impOk">Incluir ${novos.length} no pré-cadastro</button>`:'',
@@ -606,12 +653,12 @@ function admPre(){
   const ap=$('#ap'),q=(ap.dataset.q||'');
   const rows=S.members.filter(m=>(m.nome+' '+m.mat+' '+cpfFmt(m.mat)+' '+m.email).toLowerCase().includes(q.toLowerCase()));
   const nA=S.members.filter(m=>m.ativa).length,nI=S.members.filter(m=>!m.adimp).length,nB=S.members.filter(isBlk).length;
-  ap.innerHTML=`<div class="grid2"><div class="card"><h3>Novo pré-cadastro</h3><p class="sub">Só quem está nesta lista consegue criar conta no site.</p><div class="fg" style="margin-top:10px"><label class="f">Nome<input id="nn"></label><label class="f">CPF<input id="nm" inputmode="numeric" placeholder="000.000.000-00"></label><label class="f">E-mail<input type="email" id="ne"></label><label class="f">Perfil<select id="np"><option value="socio">Sócio</option><option value="professor">Professor</option><option value="admin">Administrador</option></select></label><label class="f">Situação<select id="ns"><option value="1">Adimplente</option><option value="0">Inadimplente</option></select></label></div><div class="err" id="pe" hidden style="margin-top:10px"></div><button class="btn pri" id="add" style="margin-top:12px">Adicionar ao pré-cadastro</button></div>
+  ap.innerHTML=`<div class="grid2"><div class="card"><h3>Novo pré-cadastro</h3><p class="sub">Só quem está nesta lista consegue criar conta no site.</p><div class="fg" style="margin-top:10px"><label class="f">Nome<input id="nn"></label><label class="f">CPF<input id="nm" inputmode="numeric" placeholder="000.000.000-00"></label><label class="f">E-mail<input type="email" id="ne"></label><label class="f">Perfil<select id="np"><option value="socio">Sócio</option><option value="professor">Professor</option><option value="quadrista">Quadrista</option><option value="admin">Administrador</option></select></label><label class="f">Situação<select id="ns"><option value="1">Adimplente</option><option value="0">Inadimplente</option></select></label></div><div class="err" id="pe" hidden style="margin-top:10px"></div><button class="btn pri" id="add" style="margin-top:12px">Adicionar ao pré-cadastro</button></div>
   <div class="card"><h3>Importar lista</h3><p class="sub">Envie a planilha do clube em <b>Excel (.xlsx)</b> ou <b>CSV</b>, com as colunas <b>Nome</b>, <b>CPF</b> e <b>E-mail</b> (opcional: <b>Situação</b>). O site confere tudo antes de incluir.</p>
    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><label class="btn pri" style="cursor:pointer">Escolher arquivo<input type="file" id="impF" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" hidden></label><button class="btn" id="impM">Baixar modelo</button></div>
    <details style="margin-top:10px"><summary>Ou cole as linhas</summary><p class="sub">Uma linha por sócio: <b>Nome;CPF;E-mail</b></p><textarea id="csv" rows="4" style="margin-top:6px" placeholder="Maria Souza;123.456.789-09;maria.souza@email.com"></textarea><button class="btn" id="imp" style="margin-top:8px">Conferir e importar</button></details></div></div>
   <div class="head" style="margin-top:18px"><div><h3>Sócios pré-cadastrados</h3><p class="sub">${S.members.length} no total · ${nA} com conta criada · ${nI} inadimplente(s) · ${nB} bloqueado(s) pela administração</p></div><label class="f" style="width:240px">Buscar<input id="q" value="${esc(q)}" placeholder="nome, CPF ou e-mail"></label></div>
-  <div class="tw"><table class="t stack"><thead><tr><th>Nome</th><th>CPF</th><th>E-mail</th><th>Perfil</th><th>Conta no site</th><th>Situação</th><th></th></tr></thead><tbody>${rows.map(m=>`<tr><td><b>${esc(m.nome)}</b></td><td class="nw">${esc(cpfFmt(m.mat))}</td><td>${esc(m.email)}</td><td>${m.papel==='admin'?'Administrador':m.papel==='professor'?'Professor':'Sócio'}</td><td>${m.ativa?'<span class="tag ok">Criada</span>':'<span class="tag mut">Aguardando cadastro</span>'}</td><td><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><button class="btn sm" data-fl="${m.id}" aria-label="Alternar situação de ${esc(m.nome)}"><span class="tag ${m.adimp?'ok':'bad'}">${m.adimp?'Adimplente':'Inadimplente'}</span> alterar</button>${isBlk(m)?`<span class="tag bad" title="${esc(m.bloqMot||'')}">Bloqueado até ${fmtT(m.bloqAte)}</span><button class="btn sm" data-ub="${m.id}">Desbloquear</button>`:m.papel==='socio'?`<button class="btn sm dan" data-bq="${m.id}">Bloquear ${S.rules.pena} dias</button>`:''}</div>${isBlk(m)&&m.bloqMot?`<small>${esc(m.bloqMot)}</small>`:''}</td><td><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" data-ed="${m.id}" aria-label="Editar cadastro de ${esc(m.nome)}">Editar</button>${m.id!==S.me?`<button class="btn sm dan" data-rm="${m.id}">Excluir</button>`:''}</div></td></tr>`).join('')||'<tr><td colspan="7" class="empty">Ninguém encontrado.</td></tr>'}</tbody></table></div>`;
+  <div class="tw"><table class="t stack"><thead><tr><th>Nome</th><th>CPF</th><th>E-mail</th><th>Perfil</th><th>Conta no site</th><th>Situação</th><th></th></tr></thead><tbody>${rows.map(m=>`<tr><td><b>${esc(m.nome)}</b></td><td class="nw">${esc(cpfFmt(m.mat))}</td><td>${esc(m.email)}</td><td>${papelTxt(m.papel)}</td><td>${m.ativa?'<span class="tag ok">Criada</span>':'<span class="tag mut">Aguardando cadastro</span>'}</td><td><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><button class="btn sm" data-fl="${m.id}" aria-label="Alternar situação de ${esc(m.nome)}"><span class="tag ${m.adimp?'ok':'bad'}">${m.adimp?'Adimplente':'Inadimplente'}</span> alterar</button>${isBlk(m)?`<span class="tag bad" title="${esc(m.bloqMot||'')}">Bloqueado até ${fmtT(m.bloqAte)}</span><button class="btn sm" data-ub="${m.id}">Desbloquear</button>`:m.papel==='socio'?`<button class="btn sm dan" data-bq="${m.id}">Bloquear ${S.rules.pena} dias</button>`:''}</div>${isBlk(m)&&m.bloqMot?`<small>${esc(m.bloqMot)}</small>`:''}</td><td><div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" data-ed="${m.id}" aria-label="Editar cadastro de ${esc(m.nome)}">Editar</button>${m.id!==S.me?`<button class="btn sm dan" data-rm="${m.id}">Excluir</button>`:''}</div></td></tr>`).join('')||'<tr><td colspan="7" class="empty">Ninguém encontrado.</td></tr>'}</tbody></table></div>`;
   const q$=$('#q');q$.oninput=()=>{ap.dataset.q=q$.value;admPre();const n=$('#q');n.focus();n.setSelectionRange(n.value.length,n.value.length)};
   const val=(nome,mat,email)=>{nome=String(nome||'').trim();mat=cpfDig(mat);email=String(email||'').trim().toLowerCase();
     if(!nome||!/^\S+@\S+\.\S+$/.test(email))return {erro:'Preencha o nome e um e-mail válido.'};if(!cpfOk(mat))return {erro:'CPF inválido. Confira os números.'};return {nome,cpf:mat,email}};
@@ -630,7 +677,7 @@ function admPre(){
     dlg('Editar cadastro',`<div class="fg"><label class="f">Nome<input id="en" value="${esc(m.nome)}"></label>
       <label class="f">CPF<input id="ec" inputmode="numeric" value="${esc(cpfFmt(m.mat))}"${trava?' disabled':''}></label>
       <label class="f">E-mail<input type="email" id="ee" value="${esc(m.email)}"${trava?' disabled':''}></label>
-      <label class="f">Perfil<select id="ep"${eu?' disabled':''}>${opt('socio','Sócio',m.papel)}${opt('professor','Professor',m.papel)}${opt('admin','Administrador',m.papel)}</select></label>
+      <label class="f">Perfil<select id="ep"${eu?' disabled':''}>${opt('socio','Sócio',m.papel)}${opt('professor','Professor',m.papel)}${opt('quadrista','Quadrista',m.papel)}${opt('admin','Administrador',m.papel)}</select></label>
       <label class="f">Situação<select id="es">${opt('1','Adimplente',m.adimp?'1':'0')}${opt('0','Inadimplente',m.adimp?'1':'0')}</select></label></div>
       ${trava?`<div class="msg info" style="margin:0">${esc(m.nome.split(' ')[0])} já criou a conta no site, por isso o <b>CPF</b> e o <b>e-mail</b> ficam travados (o e-mail é o login dele). Para trocar, fale com o desenvolvedor.</div>`:'<p class="sub" style="margin:0">A pessoa ainda não criou a conta: ela vai usar o CPF e o e-mail que ficarem aqui.</p>'}
       ${eu?'<p class="sub" style="margin:0">O seu próprio perfil não pode ser alterado por você.</p>':''}`,

@@ -57,7 +57,7 @@ create table if not exists public.socios (
   nome              text not null,
   cpf               text not null unique,   -- só números, 11 dígitos
   email             text not null unique check (email = lower(email)),
-  perfil            text not null default 'socio' check (perfil in ('socio','professor','admin')),
+  perfil            text not null default 'socio' check (perfil in ('socio','professor','quadrista','admin')),
   adimplente        boolean not null default true,
   user_id           uuid unique references auth.users(id) on delete set null,
   bloqueado_ate     timestamptz,
@@ -86,6 +86,9 @@ begin
   if exists (select 1 from pg_constraint where conname = 'socios_matricula_key') then
     alter table public.socios rename constraint socios_matricula_key to socios_cpf_key;
   end if;
+  -- perfil Quadrista (responsável pela manutenção das quadras)
+  alter table public.socios drop constraint if exists socios_perfil_check;
+  alter table public.socios add constraint socios_perfil_check check (perfil in ('socio','professor','quadrista','admin'));
   if not exists (select 1 from pg_constraint where conname = 'socios_cpf_valido') then
     alter table public.socios add constraint socios_cpf_valido check (public.cpf_valido(cpf)) not valid;
   end if;
@@ -129,6 +132,15 @@ create table if not exists public.reserva_jogadores (
   check ((socio_id is not null) <> (convidado_nome is not null))
 );
 create index if not exists reserva_jogadores_socio_idx on public.reserva_jogadores (socio_id);
+
+-- CPF dos convidados (não sócios). Separado dos nomes porque só a administração pode ler.
+create table if not exists public.reserva_convidados (
+  reserva_id uuid not null references public.reservas(id) on delete cascade,
+  posicao    smallint not null check (posicao between 2 and 4),
+  cpf        text not null check (cpf ~ '^\d{11}$'),
+  primary key (reserva_id, posicao)
+);
+create index if not exists reserva_convidados_cpf_idx on public.reserva_convidados (cpf);
 
 create table if not exists public.bloqueios (
   id               uuid primary key default gen_random_uuid(),
@@ -188,6 +200,26 @@ language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.socios where user_id = auth.uid() and perfil = 'admin')
 $$;
 
+-- Quem pode fechar quadra pela agenda (manutenção ou chuva): administração, professores e quadristas
+create or replace function public.pode_bloquear() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.socios where user_id = auth.uid() and perfil in ('admin','professor','quadrista'))
+$$;
+
+-- A agenda deste dia já abriu? Hoje sempre; os outros dias às 8h (configurável) do dia anterior,
+-- e sábado, domingo e segunda juntos na sexta.
+create or replace function public.agenda_aberta(p_data date) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+declare hoje date := (public.agora_local())::date; h int;
+begin
+  if p_data = hoje then return true; end if;
+  if p_data < hoje then return false; end if;
+  if public.data_liberacao(p_data) < hoje then return true; end if;
+  if public.data_liberacao(p_data) > hoje then return false; end if;
+  select hora_liberacao into h from public.configuracoes where id = 1;
+  return extract(hour from public.agora_local()) >= coalesce(h, 8);
+end $$;
+
 create or replace function public.bloqueio_cobre(b public.bloqueios, d date) returns boolean
 language sql stable as $$
   select not (d = any (b.excecoes)) and case
@@ -244,7 +276,7 @@ create or replace function public.nomes_socios()
 returns table (id uuid, nome text, perfil text, apto boolean)
 language sql stable security definer set search_path = public as $$
   select s.id, s.nome, s.perfil,
-         (s.user_id is not null and s.adimplente and s.perfil <> 'professor') as apto
+         (s.user_id is not null and s.adimplente and s.perfil not in ('professor','quadrista')) as apto
     from public.socios s
    where auth.uid() is not null
    order by s.nome
@@ -342,7 +374,8 @@ create trigger ltc_chuva_removida after delete on public.bloqueios
 
 -- ---------- Reservar ----------
 -- p_jogadores: lista com os OUTROS jogadores (1 em simples, 3 em duplas):
---   [{"socio_id":"..."}]  ou  [{"nome":"Fulano de Tal","tel":"(51) 9..."}]
+--   [{"socio_id":"..."}]  ou  [{"nome":"Fulano de Tal","cpf":"000.000.000-00","tel":"(51) 9..."}]
+-- Convidado precisa de CPF válido. O CPF fica em reserva_convidados, que só a administração lê.
 -- O titular é quem está logado. A administração pode informar p_titular para
 -- reservar em nome de qualquer sócio (ex.: quem tem dificuldade para marcar).
 drop function if exists public.criar_reserva(date, text, time, text, jsonb);
@@ -354,7 +387,7 @@ declare
   c public.configuracoes; q public.quadras; eu public.socios; tit public.socios; s public.socios; outro boolean;
   agora timestamp := public.agora_local(); hoje date := (public.agora_local())::date;
   hm int; ref int; ab int; fe int; admin boolean;
-  j jsonb; pos int; ids uuid[]; nomes text[] := '{}'; nome text; nova uuid; abertas int;
+  j jsonb; pos int; ids uuid[]; nomes text[] := '{}'; cpfs text[] := '{}'; nome text; gcpf text; nova uuid; abertas int;
 begin
   select * into c from public.configuracoes where id = 1;
   select * into eu from public.socios where user_id = auth.uid();
@@ -369,6 +402,7 @@ begin
     outro := true;
   end if;
   if tit.perfil = 'professor' then raise exception 'Professores usam os horários de aula definidos pela administração.'; end if;
+  if tit.perfil = 'quadrista' then raise exception 'O perfil de quadrista não faz reservas.'; end if;
   if not tit.adimplente then
     raise exception '%', case when outro then tit.nome || ' está como inadimplente: as reservas ficam bloqueadas até a regularização.'
                               else 'Sua situação no clube está como inadimplente: as reservas ficam bloqueadas até a regularização na secretaria.' end;
@@ -393,8 +427,9 @@ begin
   end if;
 
   -- janela de marcação: hoje; os outros dias abrem às 8h do dia anterior,
-  -- e sábado, domingo e segunda abrem juntos na sexta (o admin pode marcar outras datas)
-  if not admin then
+  -- e sábado, domingo e segunda abrem juntos na sexta. Vale para todos, inclusive a administração
+  -- (marcação antecipada só como bloqueio, na aba Bloqueios).
+  begin
     if p_data = hoje then null;
     elsif p_data > hoje and public.data_liberacao(p_data) < hoje then null;
     elsif p_data > hoje and public.data_liberacao(p_data) = hoje then
@@ -403,7 +438,7 @@ begin
       end if;
     else raise exception 'A agenda deste dia ainda não abriu. Cada dia abre às %h do dia anterior; sábado, domingo e segunda abrem na sexta.', c.hora_liberacao;
     end if;
-  end if;
+  end;
 
   -- bloqueios (aula, manutenção, clima)
   if exists (select 1 from public.bloqueios b
@@ -430,6 +465,16 @@ begin
       end if;
       if lower(nome) = any (nomes) then raise exception 'Um mesmo jogador foi escolhido duas vezes.'; end if;
       nomes := nomes || lower(nome);
+      gcpf := regexp_replace(coalesce(j ->> 'cpf', ''), '\D', '', 'g');
+      if gcpf = '' then raise exception 'Informe o CPF do convidado %.', nome; end if;
+      if length(gcpf) <> 11 or not public.cpf_valido(gcpf) then
+        raise exception 'CPF do convidado % é inválido. Confira os números.', nome;
+      end if;
+      if gcpf = any (cpfs) then raise exception 'Dois convidados com o mesmo CPF.'; end if;
+      if exists (select 1 from public.socios x where x.cpf = gcpf) then
+        raise exception 'O CPF informado para % é de um sócio cadastrado: escolha-o na lista de sócios, e não como convidado.', nome;
+      end if;
+      cpfs := cpfs || gcpf;
     end if;
   end loop;
   if (select count(*) from public.socios where id = any (ids)) <> array_length(ids, 1) then
@@ -437,7 +482,7 @@ begin
   end if;
   for s in select * from public.socios where id = any (ids) and id <> tit.id loop
     -- a administração pode incluir sócios que ainda não criaram conta
-    if (s.user_id is null and not admin) or not s.adimplente or s.perfil = 'professor' then
+    if (s.user_id is null and not admin) or not s.adimplente or s.perfil in ('professor','quadrista') then
       raise exception '% não pode ser escolhido: precisa ter conta ativa e estar adimplente.', s.nome;
     end if;
     if s.bloqueado_ate is not null and s.bloqueado_ate > now() then
@@ -469,6 +514,8 @@ begin
     else
       insert into public.reserva_jogadores (reserva_id, posicao, convidado_nome, convidado_tel)
       values (nova, pos, btrim(regexp_replace(j ->> 'nome', '\s+', ' ', 'g')), nullif(btrim(coalesce(j ->> 'tel', '')), ''));
+      insert into public.reserva_convidados (reserva_id, posicao, cpf)
+      values (nova, pos, regexp_replace(j ->> 'cpf', '\D', '', 'g'));
     end if;
   end loop;
   return nova;
@@ -525,7 +572,21 @@ create or replace function public.criar_bloqueio(p jsonb, p_confirmar boolean de
 language plpgsql security definer set search_path = public as $$
 declare b public.bloqueios; o public.bloqueios; c public.configuracoes; lista jsonb; n int; rotulo text;
 begin
-  if not public.is_admin() then raise exception 'Apenas a administração cria bloqueios.'; end if;
+  if not public.is_admin() then
+    -- professores e quadristas: só fechar quadra por manutenção ou chuva, num dia com a agenda aberta
+    if not public.pode_bloquear() then raise exception 'Apenas a administração cria bloqueios.'; end if;
+    if coalesce(p ->> 'tipo', '') not in ('manut','clima') then
+      raise exception 'Pela agenda dá para bloquear só por manutenção ou chuva.';
+    end if;
+    if nullif(p ->> 'data', '') is null then raise exception 'Escolha o dia do bloqueio.'; end if;
+    if not public.agenda_aberta((p ->> 'data')::date) then
+      raise exception 'Só dá para bloquear dias com a agenda aberta (hoje e os dias já liberados).';
+    end if;
+  end if;
+  if nullif(p ->> 'data', '') is not null and (p ->> 'data')::date = (public.agora_local())::date
+     and (p ->> 'hora_fim')::time <= (public.agora_local())::time then
+    raise exception 'Esse horário de hoje já passou.';
+  end if;
   select * into c from public.configuracoes where id = 1;
   if p ->> 'tipo' = 'fixa' then
     if length(btrim(coalesce(p ->> 'motivo', ''))) = 0 then
@@ -710,6 +771,24 @@ begin
   return jsonb_build_object('pendente', false, 'id', b.id, 'cancelados', n, 'suspensas', s);
 end $$;
 
+-- Remover um bloqueio. A administração remove qualquer um (também direto na tabela).
+-- Professores e quadristas removem fechamentos de manutenção ou chuva de um dia só (ex.: parou de chover).
+create or replace function public.remover_bloqueio(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare b public.bloqueios;
+begin
+  select * into b from public.bloqueios where id = p_id;
+  if b.id is null then raise exception 'Bloqueio não encontrado. Atualize a página.'; end if;
+  if not public.is_admin() then
+    if not public.pode_bloquear() then raise exception 'Apenas a administração remove bloqueios.'; end if;
+    if b.tipo not in ('manut','clima') or b.data is null then
+      raise exception 'Pela agenda dá para remover só fechamentos de manutenção ou chuva de um dia. Os demais, só a administração.';
+    end if;
+    if b.data < (public.agora_local())::date then raise exception 'Esse bloqueio já passou.'; end if;
+  end if;
+  delete from public.bloqueios where id = p_id;
+end $$;
+
 -- ---------- Desbloqueio antecipado (administração, com comprovação) ----------
 -- Bloqueio de reservas aplicado pela administração (dias definidos em Regras: padrão 7)
 create or replace function public.bloquear_socio(p_socio uuid, p_motivo text) returns timestamptz
@@ -747,6 +826,7 @@ alter table public.quadras           enable row level security;
 alter table public.socios            enable row level security;
 alter table public.reservas          enable row level security;
 alter table public.reserva_jogadores enable row level security;
+alter table public.reserva_convidados enable row level security;
 alter table public.bloqueios         enable row level security;
 alter table public.desbloqueios      enable row level security;
 
@@ -773,6 +853,8 @@ create policy "socios admin exclui" on public.socios for delete using (public.is
 -- a agenda (ocupação) é pública; os nomes dos jogadores só para quem está logado
 drop policy if exists "reservas leitura" on public.reservas;
 create policy "reservas leitura" on public.reservas for select using (true);
+drop policy if exists "convidados cpf admin" on public.reserva_convidados;
+create policy "convidados cpf admin" on public.reserva_convidados for select to authenticated using (public.is_admin());
 drop policy if exists "jogadores leitura" on public.reserva_jogadores;
 create policy "jogadores leitura" on public.reserva_jogadores for select to authenticated using (true);
 
@@ -856,6 +938,7 @@ end $$;
 grant usage on schema public to anon, authenticated;
 grant select on public.configuracoes, public.quadras, public.reservas, public.bloqueios to anon, authenticated;
 grant select on public.reserva_jogadores to anon, authenticated;  -- visitante recebe 0 linhas (RLS): não vê nomes
+grant select on public.reserva_convidados to authenticated;        -- só a administração recebe linhas (RLS): CPF dos convidados
 grant update on public.configuracoes, public.quadras to authenticated;
 grant select, insert, update, delete on public.socios to authenticated;
 grant delete on public.bloqueios to authenticated;
@@ -867,6 +950,8 @@ revoke insert, update, delete on public.mensagens from anon, authenticated;
 revoke all on public.mensagens from anon;
 
 revoke insert, update, delete on public.reservas, public.reserva_jogadores from anon, authenticated;
+revoke insert, update, delete on public.reserva_convidados from anon, authenticated;
+revoke all on public.reserva_convidados from anon;
 revoke insert, update on public.bloqueios from anon, authenticated;
 revoke all on public.desbloqueios from anon;
 

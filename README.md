@@ -286,6 +286,35 @@ Para aplicar:
 2. **GitHub → Add file → Upload files:** arraste `app.js`, `supabase.sql` e `README.md` e clique em **Commit changes**.
 3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
 
+### Ajuste de 28/12/2026 — segurança e regras (convidado com CPF, horários para todos, perfil Quadrista)
+
+**1. Convidado precisa de CPF válido**
+- Ao escolher "+ Convidado (não sócio)", além do nome completo, o CPF do convidado agora é obrigatório e conferido (dígitos verificadores). O telefone continua opcional.
+- O banco também confere. Ele recusa CPF vazio, inválido, repetido na mesma reserva ou que pertença a um sócio cadastrado (nesse caso, o sócio deve ser escolhido na lista).
+- O CPF fica numa tabela separada (`reserva_convidados`), que **só a administração lê**. Na agenda, a administração vê o CPF ao tocar na reserva. Os sócios continuam vendo só o nome.
+
+**2. Horários de marcação valem para todos, inclusive a administração**
+- Ninguém reserva antes da abertura da agenda: hoje, e os outros dias às 8h do dia anterior (sábado, domingo e segunda na sexta).
+- Na agenda, um dia ainda fechado mostra o aviso também para a administração. Tocar num horário desse dia leva a **Administração → Bloqueios**.
+- A única forma de ocupar um horário com antecedência é um **bloqueio criado na aba Bloqueios** (horário fixo, aula, evento, manutenção ou chuva), em qualquer data.
+
+**3. Novo perfil: Quadrista** (responsável pela manutenção das quadras)
+- Escolha "Quadrista" no pré-cadastro, ou em **Editar** num cadastro existente. A pessoa cria a conta normalmente, com CPF e e-mail.
+- O quadrista não faz reservas e não aparece como parceiro.
+- **Bloqueio direto pela agenda**, para quadrista, professor e administração:
+  - Tocar num horário livre (ou, para a administração, em **Manutenção ou chuva**) ou numa reserva abre "Bloquear quadra".
+  - O diálogo tem **Chuva / clima** ou **Manutenção**, as quadras (já vem marcada a que foi tocada), o horário (com o atalho "Até o fim do dia") e o motivo.
+  - Chuva suspende as reservas atingidas. Manutenção mostra a lista das reservas atingidas e as cancela depois da confirmação.
+- Pela agenda só dá para bloquear dias com a agenda aberta (hoje e os dias já liberados), e só um dia por vez. Bloqueios antecipados, semanais, aulas, horários fixos e eventos continuam exclusivos da administração, na aba Bloqueios.
+- **Reabrir:** ao tocar no bloqueio de chuva ou manutenção (ou numa reserva suspensa), aparece **Reabrir quadra / Remover bloqueio**. As reservas suspensas voltam a valer, com aviso aos jogadores.
+- Na aba **Minhas reservas**, o quadrista vê **Quadras fechadas**: os fechamentos de manutenção e chuva de hoje em diante.
+
+**Para aplicar (nesta ordem):**
+1. **Supabase → SQL Editor → New query:** cole o `supabase.sql` inteiro e clique em **Run**. Deve aparecer "Success". Nada é apagado: o perfil Quadrista e a tabela `reserva_convidados` são adicionados, e as funções de reserva e bloqueio, atualizadas.
+2. **GitHub → Add file → Upload files:** arraste `app.js`, `supabase.sql` e `README.md` e clique em **Commit changes**.
+3. Espere cerca de 1 minuto (o Vercel publica sozinho), abra o site e aperte **Ctrl+F5**. No celular, feche e abra o atalho de novo.
+4. Em **Administração → Pré-cadastro**, cadastre o quadrista com perfil **Quadrista**, ou troque o perfil de alguém já cadastrado em **Editar**.
+
 ## Como atualizar o site no futuro
 
 1. No GitHub, abra o repositório → clique no arquivo → ícone do **lápis** (✏️) para editar, ou **Add file → Upload files** para trocar o arquivo inteiro.
