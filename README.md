@@ -316,6 +316,18 @@ Para aplicar:
 3. Espere cerca de 1 minuto (o Vercel publica sozinho), abra o site e aperte **Ctrl+F5**. No celular, feche e abra o atalho de novo.
 4. Em **Administração → Pré-cadastro**, cadastre o quadrista com perfil **Quadrista**, ou troque o perfil de alguém já cadastrado em **Editar**.
 
+### Ajuste de 28/12/2026 — cancelamento pelo sócio até 2h antes do jogo
+
+- O titular cancela pelo site até **2h antes** do jogo. Para um jogo às 19:00, o prazo é 17:00. Em **Minhas reservas** aparece "cancelar até 17:00".
+- Depois do prazo, o botão Cancelar some e aparece o aviso: "O prazo para cancelar pelo site terminou às 17:00 (2h antes do jogo). Para cancelar, entre em contato com a secretaria do clube." O banco também recusa o cancelamento.
+- A **administração** continua podendo cancelar até a hora do jogo (por exemplo, quando o sócio liga para a secretaria).
+- O prazo fica na coluna `cancel_antes_min` da tabela `configuracoes` (120 = 2h). Para mudar, basta trocar esse número no Supabase, em Table Editor → configuracoes.
+
+Para aplicar:
+1. **Supabase → SQL Editor → New query:** cole o `supabase.sql` inteiro e clique em **Run**.
+2. **GitHub → Add file → Upload files:** arraste `app.js`, `supabase.sql` e `README.md` e clique em **Commit changes**.
+3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
+
 ## Como atualizar o site no futuro
 
 1. No GitHub, abra o repositório → clique no arquivo → ícone do **lápis** (✏️) para editar, ou **Add file → Upload files** para trocar o arquivo inteiro.

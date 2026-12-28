@@ -16,7 +16,7 @@ create table if not exists public.configuracoes (
   checkin_antes_min  int  not null default 120,  -- check-in abre 2h antes do início
   checkin_prazo_min  int  not null default 60,   -- e fecha 1h depois do fim
   bloqueio_dias      int  not null default 7,    -- bloqueio por falta de check-in
-  cancel_antes_min   int  not null default 60,   -- cancelar até 1h antes (depois é tardio)
+  cancel_antes_min   int  not null default 120,  -- sócio cancela pelo site até 2h antes do jogo; depois, só a secretaria
   abertura           time not null default '06:00',
   fechamento         time not null default '23:00',
   duracao_min        int  not null default 90
@@ -536,6 +536,9 @@ exception
 end $$;
 
 -- ---------- Cancelar (só o titular ou a administração) ----------
+-- prazo de cancelamento do sócio: 2h antes do jogo (o valor antigo, 1h, não era usado)
+update public.configuracoes set cancel_antes_min = 120 where id = 1 and cancel_antes_min = 60;
+
 create or replace function public.cancelar_reserva(p_id uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare c public.configuracoes; r public.reservas; eu public.socios; ini timestamp; tardio boolean; admin boolean;
@@ -550,7 +553,12 @@ begin
   end if;
   ini := r.data + r.hora_inicio;
   if public.agora_local() >= ini then raise exception 'O jogo já começou: não é mais possível cancelar.'; end if;
-  -- pode cancelar até a hora do jogo, sem penalidade
+  -- o sócio cancela pelo site até 2h antes (configurações: cancel_antes_min); depois, só a secretaria (administração)
+  if not admin and public.agora_local() > ini - make_interval(mins => c.cancel_antes_min) then
+    raise exception 'O prazo para cancelar pelo site terminou às % (% antes do jogo). Para cancelar, entre em contato com a secretaria do clube.',
+      to_char(ini - make_interval(mins => c.cancel_antes_min), 'HH24:MI'),
+      case when c.cancel_antes_min % 60 = 0 then (c.cancel_antes_min / 60)::text || 'h' else c.cancel_antes_min::text || ' min' end;
+  end if;
   tardio := false;
   update public.reservas
      set status = 'cancelada', cancelado_em = now(), cancelado_por = eu.id, cancelamento_tardio = false,
