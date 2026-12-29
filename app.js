@@ -72,7 +72,7 @@ function bindPush(){
     render()};
   const off=$('#pushOff');if(off)off.onclick=async()=>{off.disabled=true;await PUSH.disable();PUSH.st=await PUSH.status();toast('Notificações desativadas neste aparelho.');render()};
 }
-let S={courts:[],members:[],bookings:[],blocks:[],rules:{abre:8,limite:1,ciAntes:120,ciPrazo:60,pena:7,cancAntes:120},me:null,ready:false,erro:''};
+let S={fer:[],ferMap:{},courts:[],members:[],bookings:[],blocks:[],rules:{abre:8,limite:1,ciAntes:120,ciPrazo:60,pena:7,cancAntes:120},me:null,ready:false,erro:''};
 let day=TODAY,wxDay=0,admTab='pre';
 const msgErr=e=>{const m=String(e&&(e.message||e.error_description||e)||'Erro desconhecido.');
   if(/Invalid login credentials/i.test(m))return 'E-mail ou senha incorretos.';
@@ -109,6 +109,8 @@ async function load(quiet){
       sb.from('reservas').select('*,reserva_jogadores(*)').gte('data',de).order('data').order('hora_inicio'),
       sb.from('bloqueios').select('*')]);
     for(const r of [cfg,qs,rs,bs])if(r.error)throw r.error;
+    const fr=await sb.from('feriados').select('*').order('data');   // sem a tabela (SQL antigo), segue sem feriados
+    S.fer=fr.error?[]:(fr.data||[]).map(f=>({date:f.data,nome:f.nome}));S.ferMap=Object.fromEntries(S.fer.map(f=>[f.date,f.nome]));
     const c=cfg.data;
     S.rules={abre:c.hora_liberacao,limite:c.limite_dia,ciAntes:c.checkin_antes_min,ciPrazo:c.checkin_prazo_min,pena:c.bloqueio_dias,cancAntes:c.cancel_antes_min};
     S.courts=qs.data.map(q=>({id:q.id,nome:q.nome,tipo:q.tipo,ini:hhmm(q.referencia)}));
@@ -158,10 +160,18 @@ const firstOf=c=>{let x=mins(c.ini);while(x-DUR>=OPEN)x-=DUR;return x};
 const slotsOf=c=>{const o=[];for(let x=firstOf(c);x+DUR<=CLOSE;x+=DUR)o.push(hm(x));return o};
 const nowMin=()=>{const n=nowD();return n.getHours()*60+n.getMinutes()};
 const started=(date,slot)=>date<TODAY||(date===TODAY&&mins(slot)<=nowMin());
-/* Abertura da agenda: cada dia abre às 8h do dia anterior; sábado, domingo e segunda abrem juntos na sexta às 8h. */
-const opener=d=>{const w=parse(d).getDay();return addD(d,w===0?-2:w===1?-3:-1)};
+/* Abertura da agenda: cada dia abre às 8h do último dia útil antes dele (útil = não é sábado, domingo nem feriado).
+   Sábado, domingo e segunda abrem juntos na sexta. Véspera de feriado abre o feriado e os dias seguintes até o primeiro dia útil. */
+const isFer=d=>!!S.ferMap[d];
+function pascoa(y){const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=(h+l-7*m+114)%31+1;return `${y}-${pad(mo)}-${pad(da)}`}
+const nacionais=y=>[['01-01','Confraternização Universal'],['04-21','Tiradentes'],['05-01','Dia do Trabalho'],['09-07','Independência do Brasil'],['10-12','Nossa Senhora Aparecida'],['11-02','Finados'],['11-15','Proclamação da República'],['11-20','Dia da Consciência Negra'],['12-25','Natal']].map(([md,n])=>({date:`${y}-${md}`,nome:n})).concat([{date:addD(pascoa(y),-2),nome:'Paixão de Cristo (Sexta-feira Santa)'}]);
+// feriados do clube: nacionais + Carnaval (segunda e terça) + Porto Alegre e RS
+const feriadosClube=y=>nacionais(y).concat([{date:addD(pascoa(y),-48),nome:'Carnaval (segunda)'},{date:addD(pascoa(y),-47),nome:'Carnaval (terça)'},
+  {date:`${y}-02-02`,nome:'Nossa Senhora dos Navegantes (Porto Alegre)'},{date:addD(pascoa(y),60),nome:'Corpus Christi (Porto Alegre)'},{date:`${y}-09-20`,nome:'Revolução Farroupilha (RS)'}]).sort((a,b)=>a.date.localeCompare(b.date));
+const isWork=d=>{const w=parse(d).getDay();return w!==0&&w!==6&&!isFer(d)};
+const opener=d=>{let x=addD(d,-1);for(let i=0;i<30&&!isWork(x);i++)x=addD(x,-1);return x};
 const windowOpen=date=>date===TODAY||(date>TODAY&&(opener(date)<TODAY||(opener(date)===TODAY&&nowMin()>=S.rules.abre*60)));
-const upcoming=()=>[1,2,3].map(i=>addD(TODAY,i)).filter(d=>opener(d)<=TODAY);
+const upcoming=()=>[1,2,3,4,5,6,7,8,9,10].map(i=>addD(TODAY,i)).filter(d=>opener(d)<=TODAY);
 const covers=(b,date)=>!(b.exc||[]).includes(date)&&(b.date?b.date===date:(b.dows.includes(parse(date).getDay())&&(!b.de||date>=b.de)&&(!b.ate||date<=b.ate)));
 const blockAt=(date,court,a,z)=>S.blocks.find(b=>b.courts.includes(court)&&covers(b,date)&&mins(b.ini)<z&&mins(b.fim)>a);
 const bookingAt=(date,court,slot)=>S.bookings.find(b=>b.status==='ativa'&&b.date===date&&b.court===court&&b.slot===slot);
@@ -255,13 +265,14 @@ function drawAgenda(){
   if(!isAdm()&&day!==TODAY&&!upcoming().includes(day))day=TODAY;
   const u=me(),el=eligibility(),off=Math.round((parse(day)-parse(TODAY))/864e5);
   const ups=upcoming(),dayClosed=day!==TODAY&&!windowOpen(day);
-  const tab=d=>{const lk=windowOpen(d)?'':ICON.lock,lab=d===TOM?'Amanhã':DOWL[parse(d).getDay()].slice(0,3);return `<button data-day="${d}" aria-pressed="${day===d}">${lab} ${lk}<small>${d===TOM?fmtD(d):fmtD(d).slice(4)}</small></button>`};
-  let h=`<div class="head"><div><h2>Agenda das quadras</h2><p class="sub">Partidas de 1h30. Cada dia abre às ${pad(S.rules.abre)}h do dia anterior. Na sexta, às ${pad(S.rules.abre)}h, abrem sábado, domingo e segunda.</p></div>
+  const tab=d=>{const lk=windowOpen(d)?'':ICON.lock,lab=(d===TOM?'Amanhã':DOWL[parse(d).getDay()].slice(0,3))+(isFer(d)?' · feriado':'');return `<button data-day="${d}" aria-pressed="${day===d}">${lab} ${lk}<small>${d===TOM?fmtD(d):fmtD(d).slice(4)}</small></button>`};
+  let h=`<div class="head"><div><h2>Agenda das quadras</h2><p class="sub">Partidas de 1h30. Cada dia abre às ${pad(S.rules.abre)}h do dia anterior. Na sexta, às ${pad(S.rules.abre)}h, abrem sábado, domingo e segunda. Na véspera de feriado, abrem também o feriado e os dias seguintes até o próximo dia útil.</p></div>
   <div class="seg${ups.length>1?' many':''}" role="group" aria-label="Dia"><button data-day="${TODAY}" aria-pressed="${day===TODAY}">Hoje<small>${fmtD(TODAY)}</small></button>${ups.map(tab).join('')}</div>
   ${isAdm()?`<label class="f" style="width:170px">Outra data (adm.)<input type="date" id="pick" value="${day}"></label>`:''}
   ${DL&&isAdm()?`<button class="btn" id="pdf"><svg class="i" viewBox="0 0 24 24" style="width:18px;height:18px"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="7"/></svg>Imprimir agenda (PDF)</button>`:''}${DL&&isAdm()?`<button class="btn" id="ahead">Imprimir fim de semana / antecipado</button>`:''}</div>`;
   if(S.erro==='config')h+=`<div class="msg bad">O site ainda não está ligado ao banco de dados: preencha o arquivo <b>config.js</b> com a URL e a chave do Supabase.</div>`;
   else if(S.erro)h+=`<div class="msg bad">${esc(S.erro)}</div>`;
+  if(isFer(day))h+=`<div class="msg info"><b>Feriado: ${esc(S.ferMap[day])}</b> (${fmtD(day)}). As reservas deste dia abriram em ${fmtD(opener(day))}, junto com os dias seguintes até o próximo dia útil.</div>`;
   if(el)h+=`<div class="msg ${u&&(!u.adimp||isBlk(u))?'bad':'info'}">${esc(el)}</div>`;
   else if(dayClosed&&day>TODAY)h+=`<div class="msg warn">${ICON.lock} A marcação para ${fmtD(day)} abre ${opener(day)<=TODAY?'hoje':DOWL[parse(opener(day)).getDay()].toLowerCase()+' ('+fmtD(opener(day))+')'} às ${pad(S.rules.abre)}h${isAdm()?', também para a administração. Para reservar um horário antes disso, use <b>Administração → Bloqueios</b>.':'.'}</div>`;
   else if(u&&!semReserva(u.papel)&&countDay(u.id,day)>=S.rules.limite){const ob=openOn(u.id,day).sort((a,b)=>mins(b.slot)-mins(a.slot))[0],fim=ob.fim||hm(mins(ob.slot)+DUR);h+=`<div class="msg info">Você tem ${ob.fixa?'o seu horário fixo':'uma reserva em aberto'} em ${fmtD(day)}: ${esc(C(ob.court).nome)}, ${ob.slot}–${fim}. Novo horário neste dia só quando esse jogo terminar, a partir das ${fim} — não é permitido marcar horários em sequência com antecedência.</div>`}
@@ -777,12 +788,22 @@ function admRes(){
 function admReg(){
   const ap=$('#ap'),ini=[];for(let x=OPEN;x<=600;x+=30)ini.push(hm(x));
   ap.innerHTML=`<div class="grid2"><div class="card"><h3>Regras de marcação</h3><div class="fg" style="margin-top:10px"><label class="f">Abertura da agenda<select id="ra">${[6,7,8,9,10,12].map(h=>`<option value="${h}" ${h===S.rules.abre?'selected':''}>${pad(h)}:00</option>`).join('')}</select></label><label class="f">Reservas em aberto por sócio no mesmo dia<select id="rl">${[1,2,3].map(n=>`<option ${n===S.rules.limite?'selected':''}>${n}</option>`).join('')}</select></label><label class="f">Bloqueio aplicado pela administração<select id="rpe">${[3,7,14,30].map(n=>`<option value="${n}" ${n===S.rules.pena?'selected':''}>${n} dias</option>`).join('')}</select></label></div>
-  <ul class="sub" style="padding-left:18px"><li>Funcionamento: 06:00 às 23:00. Partidas de 1h30.</li><li>Marcação para o mesmo dia e para o dia seguinte, após a abertura. Na sexta, abrem juntos sábado, domingo e segunda.</li><li>Sem reservas em sequência: com um jogo em aberto no dia, o sócio (titular ou parceiro) só marca outro horário depois que esse jogo terminar.</li><li>Horário sem reserva continua livre até acabar — pode ser reservado mesmo já em andamento.</li><li>Inadimplente não reserva e não aparece como parceiro.</li><li>Adversário e parceiros podem ser convidados (não sócios), com nome e sobrenome; o titular é sempre sócio. Convidado não conta no limite diário.</li><li>Só cria conta quem está no pré-cadastro.</li><li>A reserva é em nome de quem está logado (titular). A administração pode reservar em nome de qualquer sócio.</li><li>Cancelamento: pelo titular, pelo site, até ${antesTxt()} antes do jogo. Depois disso, só pela secretaria do clube (administração), até a hora do jogo.</li><li>Bloqueio: a administração pode bloquear um sócio pelo prazo acima (botão em Pré-cadastro) e desbloquear antes, se quiser.</li></ul></div>
+  <ul class="sub" style="padding-left:18px"><li>Funcionamento: 06:00 às 23:00. Partidas de 1h30.</li><li>Marcação para o mesmo dia e para o dia seguinte, após a abertura. Na sexta, abrem juntos sábado, domingo e segunda. Na véspera de feriado, abrem o feriado e os dias seguintes até o próximo dia útil (feriado na sexta: a quinta abre sex, sáb, dom e seg).</li><li>Sem reservas em sequência: com um jogo em aberto no dia, o sócio (titular ou parceiro) só marca outro horário depois que esse jogo terminar.</li><li>Horário sem reserva continua livre até acabar — pode ser reservado mesmo já em andamento.</li><li>Inadimplente não reserva e não aparece como parceiro.</li><li>Adversário e parceiros podem ser convidados (não sócios), com nome e sobrenome; o titular é sempre sócio. Convidado não conta no limite diário.</li><li>Só cria conta quem está no pré-cadastro.</li><li>A reserva é em nome de quem está logado (titular). A administração pode reservar em nome de qualquer sócio.</li><li>Cancelamento: pelo titular, pelo site, até ${antesTxt()} antes do jogo. Depois disso, só pela secretaria do clube (administração), até a hora do jogo.</li><li>Bloqueio: a administração pode bloquear um sócio pelo prazo acima (botão em Pré-cadastro) e desbloquear antes, se quiser.</li></ul></div>
   <div class="card"><h3>Grade das quadras</h3><p class="sub">Horário de referência de cada quadra. A grade se estende de 1h30 em 1h30 para antes (até 06:00) e para depois (até 23:00).</p><div class="fg" style="margin-top:10px">${S.courts.map(c=>`<label class="f">${esc(c.nome)} (${c.tipo.toLowerCase()})<select data-ini="${c.id}">${ini.map(t=>`<option ${t===c.ini?'selected':''}>${t}</option>`).join('')}</select></label>`).join('')}</div>
-  <p class="sub" id="gp"></p></div></div>`;
+  <p class="sub" id="gp"></p></div></div>
+  <div class="card" style="margin-top:14px"><h3>Feriados</h3><p class="sub">Na véspera de um feriado, a agenda abre (às ${pad(S.rules.abre)}h) o feriado e os dias seguintes até o próximo dia útil. Feriado na sexta: a quinta abre sex, sáb, dom e seg. Na segunda: a sexta abre sáb, dom, seg e ter. Numa quarta: a terça abre qua e qui.</p>
+  <div class="fg" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px"><label class="f" style="width:170px">Data<input type="date" id="fd" min="${TODAY}"></label><label class="f" style="flex:1;min-width:200px">Nome<input id="fn" maxlength="80" placeholder="Ex.: Confraternização Universal"></label><button class="btn pri" id="fadd">Adicionar feriado</button></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${[+TODAY.slice(0,4),+TODAY.slice(0,4)+1].filter(y=>feriadosClube(y).some(f=>f.date>=TODAY&&!isFer(f.date))).map(y=>`<button class="btn sm" data-fnac="${y}">Adicionar os feriados de ${y}</button>`).join('')}</div>
+  <p class="sub" style="margin:8px 0 0">O botão inclui os feriados nacionais, o Carnaval (segunda e terça) e os de Porto Alegre e do RS (Navegantes, 2/2; Corpus Christi; Revolução Farroupilha, 20/9). Os que já estiverem na lista não são repetidos; algum que o clube não adote, é só remover.</p>
+  ${(()=>{const fs=S.fer.filter(f=>f.date>=TODAY);return fs.length?`<div class="tw" style="margin-top:12px"><table class="t"><thead><tr><th>Data</th><th>Feriado</th><th>Abre em</th><th></th></tr></thead><tbody>${fs.map(f=>`<tr><td class="nw">${fmtD(f.date)}</td><td>${esc(f.nome)}</td><td class="nw">${fmtD(opener(f.date))} às ${pad(S.rules.abre)}h</td><td><button class="btn sm dan" data-fdel="${f.date}">Remover</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="sub" style="margin:12px 0 0">Nenhum feriado cadastrado de hoje em diante.</p>'})()}
+  </div>`;
+  const addFer=async rows=>{rows=rows.filter(f=>!isFer(f.data));if(!rows.length)return toast('Esses feriados já estão cadastrados.');const {error}=await sb.from('feriados').insert(rows);if(error)return toast(msgErr(error));await load();toast(rows.length===1?'Feriado adicionado.':rows.length+' feriados adicionados.')};
+  $('#fadd').onclick=()=>{const d=$('#fd').value,n=$('#fn').value.trim();if(!d)return toast('Escolha a data do feriado.');if(d<TODAY)return toast('A data já passou.');if(!n)return toast('Escreva o nome do feriado.');addFer([{data:d,nome:n}])};
+  ap.querySelectorAll('[data-fnac]').forEach(b=>b.onclick=()=>addFer(feriadosClube(+b.dataset.fnac).filter(f=>f.date>=TODAY).map(f=>({data:f.date,nome:f.nome}))));
+  ap.querySelectorAll('[data-fdel]').forEach(b=>b.onclick=async()=>{const {error}=await sb.from('feriados').delete().eq('data',b.dataset.fdel);if(error)return toast(msgErr(error));await load();toast('Feriado removido.')});
   const prev=()=>{$('#gp').innerHTML=S.courts.map(c=>`<b>${c.id}:</b> ${slotsOf(c).join(' · ')}`).join('<br>')};prev();
   const setCfg=async(k,v,msg)=>{const {error}=await sb.from('configuracoes').update({[k]:v}).eq('id',1);if(error)return toast(msgErr(error));await load();toast(msg)};
-  $('#ra').onchange=e=>setCfg('hora_liberacao',+e.target.value,'Abertura da agenda: '+pad(+e.target.value)+'h do dia anterior (sáb, dom e seg: sexta).');
+  $('#ra').onchange=e=>setCfg('hora_liberacao',+e.target.value,'Abertura da agenda: '+pad(+e.target.value)+'h do dia anterior (sáb, dom e seg: sexta; feriados: véspera).');
   $('#rl').onchange=e=>setCfg('limite_dia',+e.target.value,'Limite atualizado.');
   $('#rpe').onchange=e=>setCfg('bloqueio_dias',+e.target.value,'Prazo do bloqueio atualizado.');
   ap.querySelectorAll('[data-ini]').forEach(s=>s.onchange=async()=>{const {error}=await sb.from('quadras').update({referencia:s.value}).eq('id',s.dataset.ini);if(error)return toast(msgErr(error));await load();toast('Grade atualizada. Reservas já feitas não são movidas.')});
@@ -923,13 +944,15 @@ async function printPdf(btn,dates){
 // Impressão antecipada (administração/secretaria): fim de semana ou feriados
 function aheadDlg(){
   const t=parse(TODAY),sat=addD(TODAY,(6-t.getDay()+7)%7),sun=addD(sat,1);
+  // próximo feriado (até 14 dias): os dias sem expediente que abrem juntos com ele
+  const fz=[...Array(14)].map((_,i)=>addD(TODAY,i+1)).find(isFer),grp=fz?[...Array(14)].map((_,i)=>addD(TODAY,i+1)).filter(d=>opener(d)===opener(fz)&&!isWork(d)):[];
   dlg('Imprimir agenda antecipada',`<p style="margin:0">Gera um PDF com <b>uma página por dia</b>, para deixar com a portaria. Saem os horários fixos, as aulas, os bloqueios e as reservas já feitas até agora.</p>
-  <div class="seg" role="group" id="ahw" style="margin-top:4px"><button data-a="fds" aria-pressed="true">Sábado e domingo (${fmtD(sat)} e ${fmtD(sun)})</button><button data-a="per" aria-pressed="false">Outro período</button></div>
+  <div class="seg" role="group" id="ahw" style="margin-top:4px">${grp.length?`<button data-a="fer" aria-pressed="true">Feriado${grp.length>1?' e fim de semana':''} (${grp.length>1?fmtD(grp[0])+' a '+fmtD(grp[grp.length-1]):fmtD(grp[0])})</button>`:''}<button data-a="fds" aria-pressed="${!grp.length}">Sábado e domingo (${fmtD(sat)} e ${fmtD(sun)})</button><button data-a="per" aria-pressed="false">Outro período</button></div>
   <div class="fg" id="ahp" style="display:none"><label class="f">De<input type="date" id="ahd" value="${addD(TODAY,1)}"></label><label class="f">Até<input type="date" id="aha" value="${addD(TODAY,3)}"></label></div>
-  <p class="msg warn" style="margin:0">As reservas de sábado, domingo e segunda abrem juntas na sexta às ${pad(S.rules.abre)}h. O que for marcado depois da impressão <b>não aparece no papel</b>: a portaria deve conferir o site. Cada página sai com o aviso "impresso antecipadamente".</p>`,
-  '<button class="btn pri" id="ahgo">Gerar PDF</button>',()=>{let m='fds';
+  <p class="msg warn" style="margin:0">As reservas de sábado, domingo e segunda abrem juntas na sexta às ${pad(S.rules.abre)}h; na véspera de feriado, abrem o feriado e os dias seguintes. O que for marcado depois da impressão <b>não aparece no papel</b>: a portaria deve conferir o site. Cada página sai com o aviso "impresso antecipadamente".</p>`,
+  '<button class="btn pri" id="ahgo">Gerar PDF</button>',()=>{let m=grp.length?'fer':'fds';
     $('#ahw').onclick=e=>{const b=e.target.closest('[data-a]');if(!b)return;m=b.dataset.a;$('#ahw').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#ahp').style.display=m==='per'?'':'none'};
-    $('#ahgo').onclick=()=>{let ds;if(m==='fds')ds=[sat,sun];else{const a=$('#ahd').value,z=$('#aha').value;if(!a||!z||z<a)return err('Informe o período (a data final depois da inicial).');ds=[];for(let d=a;d<=z&&ds.length<14;d=addD(d,1))ds.push(d);if(addD(a,13)<z)return err('No máximo 14 dias por PDF.')}
+    $('#ahgo').onclick=()=>{let ds;if(m==='fer')ds=grp;else if(m==='fds')ds=[sat,sun];else{const a=$('#ahd').value,z=$('#aha').value;if(!a||!z||z<a)return err('Informe o período (a data final depois da inicial).');ds=[];for(let d=a;d<=z&&ds.length<14;d=addD(d,1))ds.push(d);if(addD(a,13)<z)return err('No máximo 14 dias por PDF.')}
       close();printPdf(null,ds)}});
 }
 

@@ -328,6 +328,30 @@ Para aplicar:
 2. **GitHub → Add file → Upload files:** arraste `app.js`, `supabase.sql` e `README.md` e clique em **Commit changes**.
 3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
 
+### Ajuste de 29/12/2026 — feriados abrem a agenda na véspera
+
+- **Regra:** cada dia abre às 8h do último **dia útil** antes dele (dia útil = não é sábado, domingo nem feriado). Na prática:
+  - dia comum: abre no dia anterior;
+  - sábado, domingo e segunda: abrem juntos na sexta (como antes);
+  - **feriado na sexta** (ex.: 01/01/2027): a quinta abre sex, sáb, dom e seg;
+  - **feriado na segunda:** a sexta abre sáb, dom, seg e ter;
+  - **feriado no meio da semana** (ex.: quarta): a terça abre qua e qui.
+- **Cadastro:** em **Administração → Regras e grade → Feriados**.
+  - **Adicionar feriado:** data e nome, um por vez.
+  - **Já vêm cadastrados os 15 feriados de 2027** (o SQL inclui, se 2027 ainda não tiver nenhum): os 10 nacionais, Carnaval (seg 08/02 e ter 09/02), Navegantes (02/02), Corpus Christi (27/05) e Revolução Farroupilha (20/09).
+  - **Adicionar os feriados de 2028** (e dos anos seguintes): o mesmo conjunto, com as datas móveis calculadas (Carnaval, Sexta-feira Santa e Corpus Christi). Os que já estiverem na lista não são repetidos.
+  - Algum que o clube não adote? Basta clicar em **Remover**.
+  - A lista mostra, para cada feriado, **quando a agenda abre**. **Remover** desfaz.
+- **Na agenda:** as abas mostram "· feriado", e o dia do feriado traz um aviso com o nome.
+- **Impressão:** a impressão antecipada já sugere "Feriado e fim de semana" quando há feriado próximo.
+- **Segurança:** o banco aplica a mesma regra. Ninguém reserva antes da abertura, nem a administração. Só a administração cadastra feriados; todos podem vê-los.
+
+Para aplicar:
+1. **Supabase → SQL Editor → New query:** cole o `supabase.sql` inteiro e clique em **Run**. Isso cria a tabela `feriados` e atualiza a regra de abertura.
+2. **GitHub → Add file → Upload files:** arraste `app.js`, `supabase.sql` e `README.md` e clique em **Commit changes**.
+3. Depois de cerca de 1 minuto, abra o site e aperte **Ctrl+F5**.
+4. Rode o SQL **antes de quinta, 31/12, às 8h**, para que o feriado de 01/01 já abra junto com o fim de semana. Os feriados de 2027 entram com ele. Confira a lista em **Administração → Regras e grade → Feriados**.
+
 ## Como atualizar o site no futuro
 
 1. No GitHub, abra o repositório → clique no arquivo → ícone do **lápis** (✏️) para editar, ou **Add file → Upload files** para trocar o arquivo inteiro.

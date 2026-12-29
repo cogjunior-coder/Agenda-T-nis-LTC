@@ -183,11 +183,50 @@ create table if not exists public.desbloqueios (
 
 -- ---------- Funções auxiliares ----------
 
--- Dia em que a agenda de uma data abre: o dia anterior; sábado, domingo e segunda abrem juntos na sexta.
+-- Feriados (cadastrados pela administração). Na véspera do feriado abre o próprio feriado e o dia seguinte:
+-- feriado na sexta → a quinta abre sex, sáb, dom e seg; na segunda → a sexta abre sáb, dom, seg e ter;
+-- numa quarta → a terça abre qua e qui.
+create table if not exists public.feriados (
+  data date primary key,
+  nome text not null check (length(btrim(nome)) between 1 and 80),
+  criado_em timestamptz not null default now()
+);
+
+-- Feriados de 2027 do clube (nacionais, Carnaval seg/ter e Porto Alegre/RS). Entram só se 2027 ainda não tiver
+-- nenhum feriado cadastrado: depois disso, a lista é da administração (Administração → Regras e grade → Feriados).
+insert into public.feriados (data, nome)
+select v.data::date, v.nome from (values
+  ('2027-01-01','Confraternização Universal'),
+  ('2027-02-02','Nossa Senhora dos Navegantes (Porto Alegre)'),
+  ('2027-02-08','Carnaval (segunda)'),
+  ('2027-02-09','Carnaval (terça)'),
+  ('2027-03-26','Paixão de Cristo (Sexta-feira Santa)'),
+  ('2027-04-21','Tiradentes'),
+  ('2027-05-01','Dia do Trabalho'),
+  ('2027-05-27','Corpus Christi (Porto Alegre)'),
+  ('2027-09-07','Independência do Brasil'),
+  ('2027-09-20','Revolução Farroupilha (RS)'),
+  ('2027-10-12','Nossa Senhora Aparecida'),
+  ('2027-11-02','Finados'),
+  ('2027-11-15','Proclamação da República'),
+  ('2027-11-20','Dia da Consciência Negra'),
+  ('2027-12-25','Natal')
+) as v(data, nome)
+where not exists (select 1 from public.feriados f where f.data between '2027-01-01' and '2027-12-31')
+on conflict (data) do nothing;
+
+-- Dia em que a agenda de uma data abre: o último dia útil antes dela (útil = não é sábado, domingo nem feriado).
+-- Dia comum: o dia anterior. Sábado, domingo e segunda: a sexta. Com feriado, a véspera abre o feriado,
+-- o fim de semana junto e o primeiro dia útil depois.
 create or replace function public.data_liberacao(p_data date) returns date
-language sql immutable as $$
-  select p_data - case extract(isodow from p_data)::int when 6 then 1 when 7 then 2 when 1 then 3 else 1 end
-$$;
+language plpgsql stable security definer set search_path = public as $$
+declare d date := p_data - 1; i int := 0;
+begin
+  while (extract(isodow from d) in (6, 7) or exists (select 1 from public.feriados f where f.data = d)) and i < 30 loop
+    d := d - 1; i := i + 1;
+  end loop;
+  return d;
+end $$;
 
 create or replace function public.agora_local() returns timestamp
 language sql stable as $$ select (now() at time zone 'America/Sao_Paulo') $$;
@@ -206,8 +245,8 @@ language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.socios where user_id = auth.uid() and perfil in ('admin','professor','quadrista'))
 $$;
 
--- A agenda deste dia já abriu? Hoje sempre; os outros dias às 8h (configurável) do dia anterior,
--- e sábado, domingo e segunda juntos na sexta.
+-- A agenda deste dia já abriu? Hoje sempre; os outros dias às 8h (configurável) do último dia útil antes deles
+-- (sábado, domingo e segunda juntos na sexta; com feriado, veja data_liberacao).
 create or replace function public.agenda_aberta(p_data date) returns boolean
 language plpgsql stable security definer set search_path = public as $$
 declare hoje date := (public.agora_local())::date; h int;
@@ -426,8 +465,8 @@ begin
     raise exception 'Esse horário já terminou.';
   end if;
 
-  -- janela de marcação: hoje; os outros dias abrem às 8h do dia anterior,
-  -- e sábado, domingo e segunda abrem juntos na sexta. Vale para todos, inclusive a administração
+  -- janela de marcação: hoje; os outros dias abrem às 8h do último dia útil antes deles
+  -- (sábado, domingo e segunda juntos na sexta; véspera de feriado abre também os dias seguintes). Vale para todos, inclusive a administração
   -- (marcação antecipada só como bloqueio, na aba Bloqueios).
   begin
     if p_data = hoje then null;
@@ -436,7 +475,7 @@ begin
       if extract(hour from agora) < c.hora_liberacao then
         raise exception 'A agenda de % abre hoje às %h.', to_char(p_data,'DD/MM'), c.hora_liberacao;
       end if;
-    else raise exception 'A agenda deste dia ainda não abriu. Cada dia abre às %h do dia anterior; sábado, domingo e segunda abrem na sexta.', c.hora_liberacao;
+    else raise exception 'A agenda deste dia ainda não abriu. Ela abre em % às %h.', to_char(public.data_liberacao(p_data), 'DD/MM'), c.hora_liberacao;
     end if;
   end;
 
@@ -847,6 +886,7 @@ alter table public.socios            enable row level security;
 alter table public.reservas          enable row level security;
 alter table public.reserva_jogadores enable row level security;
 alter table public.reserva_convidados enable row level security;
+alter table public.feriados          enable row level security;
 alter table public.bloqueios         enable row level security;
 alter table public.desbloqueios      enable row level security;
 
@@ -873,6 +913,10 @@ create policy "socios admin exclui" on public.socios for delete using (public.is
 -- a agenda (ocupação) é pública; os nomes dos jogadores só para quem está logado
 drop policy if exists "reservas leitura" on public.reservas;
 create policy "reservas leitura" on public.reservas for select using (true);
+drop policy if exists "feriados leitura" on public.feriados;
+create policy "feriados leitura" on public.feriados for select to anon, authenticated using (true);
+drop policy if exists "feriados admin" on public.feriados;
+create policy "feriados admin" on public.feriados for all to authenticated using (public.is_admin()) with check (public.is_admin());
 drop policy if exists "convidados cpf admin" on public.reserva_convidados;
 create policy "convidados cpf admin" on public.reserva_convidados for select to authenticated using (public.is_admin());
 drop policy if exists "jogadores leitura" on public.reserva_jogadores;
@@ -959,6 +1003,8 @@ grant usage on schema public to anon, authenticated;
 grant select on public.configuracoes, public.quadras, public.reservas, public.bloqueios to anon, authenticated;
 grant select on public.reserva_jogadores to anon, authenticated;  -- visitante recebe 0 linhas (RLS): não vê nomes
 grant select on public.reserva_convidados to authenticated;        -- só a administração recebe linhas (RLS): CPF dos convidados
+grant select on public.feriados to anon, authenticated;            -- todos veem os feriados (a agenda usa para abrir os dias)
+grant insert, update, delete on public.feriados to authenticated;   -- só a administração grava (RLS)
 grant update on public.configuracoes, public.quadras to authenticated;
 grant select, insert, update, delete on public.socios to authenticated;
 grant delete on public.bloqueios to authenticated;
@@ -974,6 +1020,7 @@ revoke insert, update, delete on public.reserva_convidados from anon, authentica
 revoke all on public.reserva_convidados from anon;
 revoke insert, update on public.bloqueios from anon, authenticated;
 revoke all on public.desbloqueios from anon;
+revoke insert, update, delete on public.feriados from anon;
 
 -- ---------- Atualização ao vivo da agenda ----------
 do $$
